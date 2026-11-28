@@ -251,61 +251,165 @@ test('grouped interview supports editable choices, typed answers and scoped dele
  }finally{await browser?.close();await close()}
 });
 
-test('Luna stays project-scoped through Pages handoff, intake and durable job reload',async t=>{
+const sol='gpt-6.2-sol',luna='gpt-6-luna';
+const model=(id,label,efforts)=>({id,label,efforts,defaultEffort:'max'});
+const apiModels=[model(sol,'Sol',['low','high','max']),model('gpt-6.2-astra','Astra',['max'])];
+const codexModels=[model(sol,'Sol',['medium','high','max','ultra']),model(luna,'GPT-6-Luna',['high','max','ultra'])];
+async function runSelectionWorkbench(t){
  const {url,close}=await serveWorkbench();t.after(close);
  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});t.after(()=>browser.close());
- const context=await browser.newContext(),pages='https://formwork-luna-test.github.io',local='http://127.0.0.1:4173';
- const policy='local-codex-luna-max',id='01234567-89ab-cdef-0123-456789abcdef';
- const requests=[];
- let advertised=true,complete=false,reads=0;
+ const context=await browser.newContext(),pages='https://formwork-settings-test.github.io',local='http://127.0.0.1:4173';
+ context.setDefaultTimeout(8000);
+ const requests=[],id='01234567-89ab-cdef-0123-456789abcdef';
+ const state={complete:false,reads:0,models:codexModels,codexEffort:'max',selected:{}};
  await context.route('**/*',async route=>{
-   const u=new URL(route.request().url()),request=route.request();
-   if(![local,pages].includes(u.origin))return route.abort();
-   if(!u.pathname.startsWith('/api/')){
-     const res=await fetch(url+u.pathname);
-     return route.fulfill({status:res.status,contentType:res.headers.get('content-type'),body:Buffer.from(await res.arrayBuffer())});
-   }
-   assert.equal(u.origin,local);
-   if(u.pathname==='/api/capabilities')return route.fulfill({json:{ai:true,aiProvider:'local-codex',aiModel:'gpt-6.2-sol',designJobs:true,
-     designProviders:[{id:'local-codex',model:'gpt-6.2-sol',...(advertised?{lunaMax:true}:{})}]}});
-   if(['/api/design','/api/design-jobs'].includes(u.pathname))requests.push({path:u.pathname,policy:request.postDataJSON().provider,header:request.headers()['x-formbench-provider']});
-   const job={id,policy,provider:'local-codex'};
+  const u=new URL(route.request().url()),request=route.request();
+  if(![local,pages].includes(u.origin))return route.abort();
+  if(!u.pathname.startsWith('/api/')){
+   const res=await fetch(url+u.pathname);
+   return route.fulfill({status:res.status,contentType:res.headers.get('content-type'),body:Buffer.from(await res.arrayBuffer())});
+  }
+  assert.equal(u.origin,local);
+  if(u.pathname==='/api/capabilities')return route.fulfill({json:{ai:true,aiProvider:'openai-api',aiModel:sol,designJobs:true,
+   designProviders:[{id:'openai-api',model:sol,models:apiModels},{id:'local-codex',model:sol,effort:state.codexEffort,models:state.models}]}});
+  if(['/api/design','/api/design-jobs'].includes(u.pathname)){
+   const data=request.postDataJSON();
+   const selection=Object.fromEntries(['provider','model','effort'].filter(key=>Object.hasOwn(data,key)).map(k=>[k,data[k]]));
+   requests.push({path:u.pathname,action:data.action,selection});
    if(u.pathname==='/api/design')return route.fulfill({json:{decision:'ready'}});
-   if(u.pathname==='/api/design-jobs')return route.fulfill({status:202,json:{...job,status:'running',progress:{stage:'sourcing'}}});
-   if(u.pathname==='/api/design-jobs/'+id){reads++;return route.fulfill({json:complete?{...job,status:'complete',prompt:'会发光的钥匙扣',design:fixture}:{...job,status:'running',progress:{stage:'sourcing'}}})}
-   return route.fulfill({json:{}});
+   state.selected=selection;
+   return route.fulfill({status:202,json:{id,status:'running',provider:selection.provider,policy:selection.provider,
+    model:selection.model,effort:selection.effort,progress:{stage:'sourcing'}}});
+  }
+  if(u.pathname==='/api/design-jobs/'+id){
+   state.reads++;
+   const selection=state.selected,provider=selection.provider?.startsWith('local-codex')?'local-codex':'openai-api';
+   return route.fulfill({json:{id,policy:selection.provider||'auto',provider,model:selection.model,effort:selection.effort,
+    ...(state.complete?{status:'complete',prompt:'会发光的钥匙扣',design:fixture}:{status:'running',progress:{stage:'sourcing'}})}});
+  }
+  return route.fulfill({json:{}});
  });
- const publicPage=await context.newPage();
- await publicPage.goto(pages+'/?new=1#provider='+policy);
+ return {context,pages,local,requests,state,id};
+}
+async function selectionValues(page){
+ return Promise.all(['provider','model','effort'].map(k=>page.locator('#run-'+k).inputValue()));
+}
+function enabledChoices(page,id){
+ return page.locator('#run-'+id+' option:not([disabled])').evaluateAll(options=>options.map(o=>o.value));
+}
+test('legacy Luna deep link hands off a native run selection and preserves it across reload and revision',async t=>{
+ const {context,pages,local,requests,state,id}=await runSelectionWorkbench(t);
+ const publicPage=await context.newPage();await publicPage.goto(pages+'/?new=1#provider=local-codex-luna-max');
  await publicPage.getByRole('button',{name:'在本机生成'}).waitFor();
- assert.equal(await publicPage.locator('#run-provider').inputValue(),policy);
- assert.match(await publicPage.locator('#selected-model').innerText(),/Luna \/ max/);
  const opened=context.waitForEvent('page');await publicPage.locator('#generate').click();const page=await opened;
- await page.waitForURL(local+'/?new=1#provider='+policy);
- await page.locator('#generate:enabled').waitFor();
- assert.equal(await page.locator('#run-provider').inputValue(),policy);assert.equal(await page.locator('#wish').inputValue(),'');
- assert.equal(requests.length,0);
+ await page.waitForURL(local+'/**');await page.locator('#generate:enabled').waitFor();
+ assert.deepEqual(await selectionValues(page),['local-codex',luna,'max']);
+ assert.equal(await page.locator('#wish').inputValue(),'');assert.deepEqual(requests,[]);
  await page.locator('#wish').fill('会发光的钥匙扣');await page.locator('#generate').click();
  await page.locator('#entry-progress[data-phase=sourcing]').waitFor();
- assert.deepEqual(requests,[{path:'/api/design',policy,header:policy},{path:'/api/design-jobs',policy,header:undefined}]);
- assert.equal(page.url(),local+'/');assert.match(await page.locator('#selected-model').innerText(),/Luna \/ max/);
+ const expected={provider:'local-codex',model:luna,effort:'max'};
+ assert.deepEqual(requests.map(r=>[r.path,r.selection]),[['/api/design',expected],['/api/design-jobs',expected]]);
  await page.reload();await page.locator('#entry-progress[data-phase=sourcing]').waitFor();
- assert.ok(reads>0);assert.equal(await page.locator('#run-provider').inputValue(),policy);
- assert.match(await page.locator('#selected-model').innerText(),/Luna \/ max/);assert.equal(requests.length,2);
- complete=true;await page.locator('#project:not([hidden])').waitFor();
- await page.waitForFunction(()=>JSON.parse(localStorage.getItem('formbench.consumer.guest.v1')||'[]')[0]?.iteration.policy==='local-codex-luna-max');
- await page.locator('#back').click();assert.equal(await page.locator('#run-provider').inputValue(),'auto');
- assert.match(await page.locator('#selected-model').innerText(),/gpt-6\.2-sol/);
- await page.goto(local+'/?job='+id);await page.locator('#revision-prompt').fill('加一个挂绳孔');await Promise.all([
-   page.waitForResponse(response=>response.url()===local+'/api/design-jobs'),
-   page.locator('#revise-design').click()
- ]);
- assert.equal(requests.at(-1).policy,policy);
- advertised=false;
- const unavailable=await context.newPage();await unavailable.goto(local+'/?new=1#provider='+policy);
- await unavailable.getByText('当前工作台未提供 GPT‑6‑Luna / max。请选择其他运行方式。').waitFor();
- assert.equal(await unavailable.locator('#run-provider').inputValue(),policy);
- assert.ok(await unavailable.locator('#generate').isDisabled());assert.ok(await unavailable.locator('option[value="'+policy+'"]').isDisabled());
- await unavailable.locator('.run-options summary').click();await unavailable.locator('#run-provider').selectOption('auto');
- assert.ok(await unavailable.locator('#generate').isEnabled());
+ assert.ok(state.reads>0);assert.deepEqual(await selectionValues(page),['local-codex',luna,'max']);assert.equal(requests.length,2);
+ state.complete=true;await page.locator('#project:not([hidden])').waitFor();
+ await page.waitForFunction(({model,effort})=>JSON.parse(localStorage.getItem('formbench.consumer.guest.v1')||'[]').some(
+  row=>row.iteration?.policy==='local-codex'&&row.iteration?.model===model&&row.iteration?.effort===effort),expected);
+ await page.locator('#back').click();assert.deepEqual(await selectionValues(page),['auto','','']);
+ await page.goto(local+'/?job='+id);
+ await page.locator('#revision-prompt').fill('加一个挂绳孔');
+ await Promise.all([page.waitForResponse(r=>r.url()===local+'/api/design-jobs'),page.locator('#revise-design').click()]);
+ assert.deepEqual(requests.at(-1).selection,expected);
+});
+test('Pages handoff preserves an unavailable selection and the receiving service asks for a supported effort',async t=>{
+ const {context,pages,local,requests,state}=await runSelectionWorkbench(t);
+ state.models=[codexModels[0],{...codexModels[1],defaultEffort:'high',efforts:['high']}];
+ const publicPage=await context.newPage();
+ await publicPage.goto(pages+'/?new=1#provider=local-codex&model='+luna+'&effort=max');
+ const handoff=publicPage.getByRole('button',{name:'在本机生成'});await handoff.waitFor();
+ assert.deepEqual(await selectionValues(publicPage),['local-codex',luna,'max']);
+ await publicPage.locator('#wish').fill('会亮的按钮');
+ const opened=context.waitForEvent('page');await handoff.click();const page=await opened;
+ await page.waitForURL(local+'/**');
+ await page.locator('#run-effort option[value="high"]:enabled').waitFor({state:'attached'});
+ assert.deepEqual(await selectionValues(page),['local-codex',luna,'max']);
+ assert.equal(await page.locator('#wish').inputValue(),'会亮的按钮');
+ assert.ok(await page.locator('#generate').isDisabled());assert.ok(await page.locator('#run-effort option[value="max"]').isDisabled());
+ assert.deepEqual(requests,[]);
+ await page.locator('.run-options summary').click();await page.locator('#run-effort').selectOption('high');
+ await page.locator('#generate:enabled').click();await page.locator('#entry-progress[data-phase=sourcing]').waitFor();
+ for(const request of requests)assert.deepEqual(request.selection,{provider:'local-codex',model:luna,effort:'high'});
+ assert.equal(requests.length,2);
+});
+
+test('provider choice restricts model and effort, and auto uses their cross-provider intersection',async t=>{
+ const {context,local,requests}=await runSelectionWorkbench(t);
+ const page=await context.newPage();await page.goto(local+'/?new=1');
+ await page.locator('#generate:enabled').waitFor();await page.locator('.run-options summary').click();
+ await page.locator('#run-model option[value="'+sol+'"]:enabled').waitFor({state:'attached'});
+ assert.deepEqual(await selectionValues(page),['auto','','']);
+ assert.deepEqual(new Set(await enabledChoices(page,'model')),new Set(['',sol]));
+ await page.locator('#run-model').selectOption(sol);
+ assert.deepEqual(new Set(await enabledChoices(page,'effort')),new Set(['','high','max']));
+ await page.locator('#run-provider').selectOption('local-codex');
+ assert.ok((await enabledChoices(page,'model')).includes(luna));
+ await page.locator('#run-model').selectOption(luna);await page.locator('#run-effort').selectOption('ultra');
+ await page.locator('#run-provider').selectOption('openai-api');
+ assert.ok((await enabledChoices(page,'model')).includes('gpt-6.2-astra'));
+ await page.locator('#run-model').selectOption(sol);
+ assert.ok(!(await enabledChoices(page,'model')).includes(luna));
+ assert.deepEqual(new Set(await enabledChoices(page,'effort')),new Set(['','low','high','max']));
+ await page.locator('#run-effort').selectOption('low');
+ await page.locator('#wish').fill('桌面旋钮');await page.locator('#generate').click();await page.locator('#entry-progress[data-phase=sourcing]').waitFor();
+ assert.deepEqual(requests.map(r=>r.selection),Array(2).fill({provider:'openai-api',model:sol,effort:'low'}));
+});
+test('an idle workbench updates in place when a deep link switches from an unavailable to an allowed effort',async t=>{
+ const {context,local,requests}=await runSelectionWorkbench(t);
+ const page=await context.newPage();
+ await page.goto(local+'/?new=1#provider=openai-api&model='+sol+'&effort=ultra');
+ await page.locator('#run-effort option[value="high"]:enabled').waitFor({state:'attached'});
+ await page.locator('#wish').fill('桌面旋钮');await page.locator('#generate:disabled').waitFor();
+ assert.ok(await page.locator('#run-effort option[value="ultra"]').isDisabled());assert.deepEqual(requests,[]);
+ const documentBefore=await page.evaluateHandle(()=>document);
+ await page.goto(local+'/?new=1#provider=openai-api&model='+sol+'&effort=high');
+ assert.ok(await page.evaluate(previous=>previous===document,documentBefore));
+ await page.locator('#generate:enabled').waitFor();assert.deepEqual(await selectionValues(page),['openai-api',sol,'high']);
+ await page.locator('.run-options summary').click();
+ await page.locator('#run-model').selectOption('');await page.locator('#run-effort').selectOption('');
+ await page.locator('#wish').fill('单按键灯');await page.locator('#generate').click();await page.locator('#entry-progress[data-phase=sourcing]').waitFor();
+ assert.deepEqual(requests.map(r=>r.selection),Array(2).fill({provider:'openai-api'}));
+});
+
+test('resuming a legacy Luna project migrates its next revision without changing the new-project default',async t=>{
+ const {context,local,id,state,requests}=await runSelectionWorkbench(t);
+ state.complete=true;state.selected={provider:'local-codex-luna-max'};
+ const page=await context.newPage();await page.goto(local+'/?job='+id);
+ await page.locator('#project:not([hidden])').waitFor();await page.locator('#revision-prompt').fill('增加安装孔');
+ await Promise.all([page.waitForResponse(r=>r.url()===local+'/api/design-jobs'),page.locator('#revise-design').click()]);
+ assert.ok(requests.length>=2);
+ for(const request of requests)assert.deepEqual(request.selection,{provider:'local-codex',model:luna,effort:'max'});
+ await page.waitForFunction(()=>document.querySelector('#version-label')?.textContent==='第 2 版');
+ await page.locator('#back').click();assert.deepEqual(await selectionValues(page),['auto','','']);
+});
+
+test('the service default and a specifically selected model use their respective effort and request fields',async t=>{
+ const {context,local,requests,state}=await runSelectionWorkbench(t);
+ state.complete=true;
+ state.models=[{...codexModels[0],efforts:['low','high','max'],defaultEffort:'low'},codexModels[1]];
+ const page=await context.newPage();await page.goto(local+'/?new=1');
+ await page.locator('#generate:enabled').waitFor();await page.locator('.run-options summary').click();
+ await page.locator('#run-provider').selectOption('local-codex');
+ const effortLabel=page.locator('#run-effort option:checked'),badge=page.locator('#selected-model');
+ assert.deepEqual(await selectionValues(page),['local-codex','','']);
+ assert.equal(await effortLabel.textContent(),'服务默认 · max');assert.match(await badge.innerText(),/gpt-6\.2-sol.*max/);
+ await page.locator('#run-model').selectOption(sol);
+ assert.deepEqual(await selectionValues(page),['local-codex',sol,'']);
+ assert.equal(await effortLabel.textContent(),'模型默认 · low');assert.match(await badge.innerText(),/gpt-6\.2-sol.*low/);
+ await page.locator('#wish').fill('生成一个有开关的小灯');await page.locator('#generate').click();
+ await page.locator('#project:not([hidden])').waitFor();
+ assert.deepEqual(requests.map(r=>r.selection),Array(2).fill({provider:'local-codex',model:sol,effort:'low'}));
+ await page.locator('#back').click();assert.deepEqual(await selectionValues(page),['auto','','']);
+ await page.locator('#run-provider').selectOption('local-codex');assert.equal(await effortLabel.textContent(),'服务默认 · max');
+ await page.locator('#wish').fill('生成第二个独立项目');await page.locator('#generate').click();
+ await page.locator('#project:not([hidden])').waitFor();
+ assert.deepEqual(requests.slice(2).map(r=>r.selection),Array(2).fill({provider:'local-codex'}));
 });

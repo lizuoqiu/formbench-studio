@@ -92,12 +92,15 @@ function readRepairCandidate(raw){
  return {design,issues:raw.issues.map(s=>s.trim())};
 }
 
-export async function readDesignRequest(request){
+export async function readDesignPayload(request){
  if(Number(request.headers.get('content-length'))>maxDesignRequestBytes)throw new DesignInputError('设计与讨论记录超过本次请求上限。',413);
  const text=await request.text();
  if(encoder.encode(text).length>maxDesignRequestBytes)throw new DesignInputError('设计与讨论记录超过本次请求上限。',413);
- let body;
- try{body=JSON.parse(text);}catch{throw new DesignInputError('设计请求需要有效的 JSON。');}
+ try{return {input:JSON.parse(text),text};}catch{throw new DesignInputError('设计请求需要有效的 JSON。');}
+}
+
+export async function readDesignRequest(request){
+ const {input:body}=await readDesignPayload(request);
  if(!isObject(body)||!nonempty(body.prompt,10000))throw new DesignInputError('设计说明须在 1–10000 字之间。');
  const {prompt,action='generate',conversation=[],discussionStart=0}=body;
  if(action!=='discuss'&&action!=='generate')throw new DesignInputError('未知的设计操作。');

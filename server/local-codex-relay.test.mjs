@@ -3,9 +3,9 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {requestOpenAI,responseSourceUrls,withLocalCodex} from './openai-response.mjs';
+import {requestOpenAI,responseSourceUrls,routineLookupEnv,withLocalCodex} from './openai-response.mjs';
 import {researchPart} from './part-sourcing.mjs';
-import {checkChoice,designProviders,providerEnv,routedDiscussion} from './design-provider.mjs';
+import {checkChoice,designProviders,jobProvider,providerEnv,routedDiscussion} from './design-provider.mjs';
 import {format,structuredCall} from './design-review.mjs';
 import {observeRun} from './run-events.mjs';
 
@@ -90,6 +90,29 @@ test('explicit Luna discussions, CAD stages and every sourcing call share the sa
  }
  const ordinary=await researchPart(part,base,unexpectedApi,signal);
  assert.equal(ordinary.detail,'gpt-6.2-sol model_reasoning_effort="low"');
+});
+
+test('discussion accepts the JSON selection and rejects a non-shared automatic pair before either provider is called',async t=>{
+ const relay=await fixture(t,finish);
+ const row={id:'fixture-sol',label:'Project model',efforts:['high','ultra'],defaultEffort:'high'};
+ const base={...relay,FORMBENCH_RUN_MODELS:{'local-codex':[row],'openai-api':[{...row,efforts:['low']}]}};
+ const pair={model:row.id,effort:'ultra'};
+ const request=body=>new Request('http://localhost/api/design',{method:'POST',body:JSON.stringify(body)});
+ const out=await routedDiscussion(request({provider:'local-codex',...pair}),base,{run:async(_req,scope)=>{
+   const {result}=await requestOpenAI(unexpectedApi,routineLookupEnv(scope),options('clarification fixture'));
+   assert.equal(result.model,pair.model);
+   assert.equal(result.reasoning.effort,pair.effort);
+   return Response.json({ok:true});
+ }});
+ assert.equal(out.status,200);
+ assert.equal(jobProvider({policy:'local-codex'},{}),'local-codex');
+ assert.equal(jobProvider({policy:'local-codex',provider:'openai-api'},{}),'local-codex');
+ const both={OPENAI_MODEL:'fixture-api',OPENAI_API_KEY:'fixture',FORMBENCH_ALLOW_LOCAL_CODEX:'1',
+    FORMBENCH_LOCAL_CODEX_BIN:process.execPath,FORMBENCH_RUN_MODELS:base.FORMBENCH_RUN_MODELS};
+ for(const effort of ['high','low']){
+   const input={provider:'auto',model:row.id,effort};
+   await assert.rejects(routedDiscussion(request(input),both,{run:()=>assert.fail('Unsupported profile was dispatched')}),{status:409});
+ }
 });
 
 test('local relay uses real native search URLs and keeps credentials, images and execution isolated',async t=>{

@@ -49,8 +49,18 @@ function helperPresent(){
 export async function serviceCapabilities(){
   const fallback=capabilityFallback();
   const [ext,d]=await Promise.all([helperPresent(),isPages()?null:call('capabilities').catch(()=>null)]);
-  const lunaMax=Array.isArray(d?.designProviders)&&d.designProviders.some(p=>p?.id==='local-codex'&&p.lunaMax===true);
-  return {...fallback,...(lunaMax?{lunaMax:true}:{}),...(d?.designJobs===true?{designJobs:true}:{}),...(d?.cadEngine==='forgecad'?{cadEngine:'forgecad'}:{}),...(hereIsLocal()&&d?.shoppingWindow===true?{shoppingWindow:true}:{}),ai:d?.ai===true,...(d?.ai===true&&d.aiProvider==='openai-api'&&d.designImages===true?{designImages:true}:{}),...(d?.ai===true&&text(d.aiModel,180)?{aiModel:text(d.aiModel,180)}:{}),...(['local-codex','openai-api'].includes(d?.aiProvider)?{aiProvider:d.aiProvider}:{}),catalog:d?.catalog===true,cart:ext?'browser':d?.cart==='official'?'official':'manual'};
+  const entries=Array.isArray(d?.designProviders)?d.designProviders:[];
+  if(!entries.length&&d?.ai&&d.aiProvider)entries.push({id:d.aiProvider,model:d.aiModel,effort:d.reasoningEffort});
+  const designProviders=entries.filter(p=>['openai-api','local-codex'].includes(p?.id)).map(p=>{
+    const model=text(p.model,180),effort=text(p.effort,40);
+    const list=Array.isArray(p.models)?p.models:[...(model&&effort?[{id:model,label:model,efforts:[effort],defaultEffort:effort}]:[]),
+      ...(p.id==='local-codex'&&p.lunaMax?[{id:'gpt-6-luna',label:'GPT‑6‑Luna',efforts:['max'],defaultEffort:'max'}]:[])];
+    const models=list.filter(m=>text(m?.id,180)&&Array.isArray(m.efforts)).map(m=>({
+      id:text(m.id,180),label:text(m.label,180)||m.id,efforts:m.efforts.filter(e=>typeof e==='string'&&e.trim()),defaultEffort:text(m.defaultEffort,40)
+    }));
+    return {id:p.id,model,effort,models};
+  });
+  return {...fallback,...(d?{designProviders}:{}),...(d?.designJobs===true?{designJobs:true}:{}),...(d?.cadEngine==='forgecad'?{cadEngine:'forgecad'}:{}),...(hereIsLocal()&&d?.shoppingWindow===true?{shoppingWindow:true}:{}),ai:d?.ai===true,...(d?.ai===true&&d.aiProvider==='openai-api'&&d.designImages===true?{designImages:true}:{}),...(d?.ai===true&&text(d.aiModel,180)?{aiModel:text(d.aiModel,180)}:{}),...(['local-codex','openai-api'].includes(d?.aiProvider)?{aiProvider:d.aiProvider}:{}),catalog:d?.catalog===true,cart:ext?'browser':d?.cart==='official'?'official':'manual'};
 }
 
 const sampleRows=[
@@ -107,6 +117,7 @@ function normalizeDesign(d){
   const skill=g?.skill?.name?{name:text(g.skill.name,200),revision:text(g.skill.revision,150),sourceUrl:citationUrl(g.skill.sourceUrl),
     ...(project?.name==='interaction-hardware'&&text(project.revision,150)?{project:{name:project.name,revision:text(project.revision,150),sourcePath:'skills/interaction-hardware/SKILL.md'}}:{})}:null;
   const generation=g&&['openai-api','local-codex'].includes(g.provider)?{provider:g.provider,modelId:text(g.modelId,200)||null,modelSource:['response','configured'].includes(g.modelSource)?g.modelSource:'undisclosed',...(skill?{skill}:{})}:undefined;
+  if(generation&&text(g.reasoning?.effort,40))generation.reasoning={effort:text(g.reasoning.effort,40)};
   if(generation&&/^\/api\/design-jobs\/[a-f0-9-]{36}\/cad\.json$/.test(g.cadUrl||''))generation.cadUrl=g.cadUrl;
   if(generation&&g.workflow)generation.workflow=g.workflow;
   if(generation&&g.designReview?.status==='preview-reviewed'&&Array.isArray(g.designReview.checks)){
@@ -137,11 +148,11 @@ export async function discussDesign(context,signal){
   }
   throw Error('没有收到有效的设计回复，请重试。');
 }
-export async function generateDesign(prompt,{onProgress,context,signal,iterative=false}={}){
+export async function generateDesign(prompt,{onProgress,context,signal,iterative=false,resumeJobId,versionContext}={}){
   if(typeof prompt!=='string'||!prompt.trim()||prompt.length>10000)throw Error('请填写 1–10000 字的设计需求。');
   onProgress?.('request');
   const input={...(context?{...context,action:'generate'}:{}),prompt:prompt.trim()};
-  const data=iterative?await runDesignJob(input,{call,signal,onProgress}):await call('design',input,signal);
+  const data=iterative?await runDesignJob(input,{call,signal,onProgress,resumeJobId,versionContext}):await call('design',input,signal);
   onProgress?.('response');
   return normalizeDesign(data.design);
 }
@@ -149,7 +160,7 @@ export async function loadCompletedDesignJob(id){
   if(!/^[a-f0-9-]{36}$/.test(id))throw Error('设计任务地址无效。');
   const job=await call('design-jobs/'+id);
   if(job.status!=='complete')throw Error(job.error||job.progress?.message||'设计任务尚未完成。');
-  return {design:normalizeDesign(job.design),prompt:text(job.prompt,10000),policy:job.policy};
+  return {design:normalizeDesign(job.design),prompt:text(job.prompt,10000),policy:job.policy,model:job.model,effort:job.effort};
 }
 function detail(raw){
   if(!raw||typeof raw!=='object')return null;

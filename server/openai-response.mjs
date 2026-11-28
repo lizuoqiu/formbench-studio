@@ -1,8 +1,12 @@
 import {runSink,track} from './run-events.mjs';
-import {openAIKeyPool} from './openai-keys.mjs';
+import {openAIKeyPool,poolOwner} from './openai-keys.mjs';
 import {mainLocalModel} from './model-settings.mjs';
 const localCodex=Symbol('local Codex relay');
 const workflowTools=Symbol('scoped workflow tools');
+const apiPin=Symbol('project API model and effort');
+export function pinApiModel(env,model,effort){
+  return {...env,OPENAI_MODEL:model,OPENAI_REASONING_EFFORT:effort,[poolOwner]:env[poolOwner]||env,[apiPin]:{model,effort}};
+}
 export const withWorkflowTools=(env,run)=>({...env,[workflowTools]:{run,baseEnv:env}});
 export const withLocalCodex=(env,config)=>({...env,[localCodex]:config});
 export const hasLocalCodex=env=>Boolean(env[localCodex]);
@@ -73,6 +77,12 @@ export async function readOpenAIResponse(response,signal,onEvent){
 // A stream may fail after successful HTTP headers. Keep send + terminal read in
 // the same attempt so a billing error at either point can use the next key.
 export async function requestOpenAI(send,env,options,onEvent){
+  const pin=env[apiPin];
+  if(pin){
+    const body=JSON.parse(options.body);
+    if(body.model!==pin.model||body.reasoning?.effort!==pin.effort)
+      options={...options,body:JSON.stringify({...body,model:pin.model,reasoning:{...body.reasoning,effort:pin.effort}})};
+  }
   if(!runSink(env)||env[workflowTools])return executeCall(send,env,options,onEvent);
   const parsed=JSON.parse(options.body),stage=parsed.text?.format?.name||'response';
   const relay=env[localCodex];

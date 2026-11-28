@@ -1,4 +1,7 @@
-import {lunaMaxPolicy} from './model-settings.mjs';
+import {readDesignPayload} from './design-conversation.mjs';
+import {requestedRun,validateProviders} from './run-profile.mjs';
+import {pinApiModel} from './openai-response.mjs';
+import {hasOpenAIKey} from './openai-keys.mjs';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {design} from './design.mjs';
 import {catalog} from './catalog.mjs';
@@ -23,11 +26,17 @@ export function makeWorker({keys=signingKeys,generate=design,search=catalog,cart
  if(account||caps)return handler(request,env);
  if(request.headers.get('Origin')!==url.origin)return error('请从本站发起设计请求。',403);
  if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return error('需要 JSON 格式的设计说明。',415);
- const provider=request.headers.get('X-Formbench-Provider');
- if(url.pathname==='/api/design'&&provider&&provider!=='openai-api'){
-  const local=provider==='local-codex'||provider===lunaMaxPolicy;
-  return error(local?'本机 Codex 需要在本机工作台运行。':'未知的运行方式。',local?409:400);
+ let scoped=env;
+ if(url.pathname==='/api/design'){
+  try{
+   const {input,text}=await readDesignPayload(request);
+   const profile=requestedRun(input,request.headers.get('X-Formbench-Provider'));
+   const available=hasOpenAIKey(env)&&env.OPENAI_MODEL?['openai-api']:[];
+   validateProviders(profile,available,env);
+   if(profile.model)scoped=pinApiModel(env,profile.model,profile.effort);
+   request=new Request(request.url,{method:request.method,headers:request.headers,signal:request.signal,body:text});
+  }catch(e){return error(e.message,e.status||400);}
  }
- return handler(request,{...env,PUBLIC_WORKER:'1',ACCESS_PROTECTED:'1'});
+ return handler(request,{...scoped,PUBLIC_WORKER:'1',ACCESS_PROTECTED:'1'});
 }};}
 export default makeWorker();

@@ -5,12 +5,13 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {design} from './design.mjs';
 import {reviewDraftBrowser} from './draft-browser.mjs';
-import {answerBeforeStarting,pendingDesignQuestion,readDesignRequest} from './design-conversation.mjs';
+import {answerBeforeStarting,pendingDesignQuestion,readDesignPayload,readDesignRequest} from './design-conversation.mjs';
 import {clearBillingFailure} from './openai-response.mjs';
 import {resetOpenAIKeyPool} from './openai-keys.mjs';
 import {bindJobForgeTools} from './forge-workflow-tools.mjs';
 
 import {jobProvider,checkChoice,providerEnv,initialProvider,quotaRoute} from './design-provider.mjs';
+import {requestedRun} from './run-profile.mjs';
 import {debugSink} from './debug-log.mjs';
 import {observeRun} from './run-events.mjs';
 const active=new Map();
@@ -44,7 +45,8 @@ function publicJob(job){
   const repairCandidate=job.result?.repairCandidate||(job.state.candidate?{design:job.state.candidate,issues:job.state.issues||[job.result?.error||'任务中断，需继续检查。']}:undefined);
   const progress=job.status==='needs-revision'?{...job.progress,stage:'needs-revision',message:'本轮修订已结束，草稿与未解决的问题已保存。'}:
     job.status==='failed'?{...job.progress,stage:'failed',message:'任务中断，已保存的进度可以继续。'}:job.progress;
-  return {id:job.id,provider:job.provider,policy:job.policy,status:job.status,progress,createdAt:job.createdAt,updatedAt:job.updatedAt,
+  const {model,effort}=requestedRun({provider:job.policy,model:job.model,effort:job.effort});
+  return {id:job.id,provider:job.provider,policy:job.policy,...(model?{model,effort}:{}),status:job.status,progress,createdAt:job.createdAt,updatedAt:job.updatedAt,
     rounds:(job.state.rounds||[]).map(r=>({attempt:r.attempt,issues:r.issues,...(r.issueDelta?{issueDelta:r.issueDelta}:{})})),
     ...(job.state.issueLedger?{issueLedger:job.state.issueLedger}:{}),
     ...(job.status==='complete'?{...job.result,prompt:job.input.prompt}:{}),...(job.status==='paused'?{error:job.result?.error||job.progress?.message,...(job.result?.actionRequired?{actionRequired:job.result.actionRequired}:{})}:{}),...(['needs-revision','failed','cancelled'].includes(job.status)?{error:job.result?.error||'任务已停止。',repairCandidate,...(job.result?.actionRequired?{actionRequired:job.result.actionRequired}:{})}:{}),
@@ -89,7 +91,7 @@ function start(job,env,run=design){
   active.set(job.id,{controller,job});
   const request=new Request('http://127.0.0.1/api/design',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify(job.input)});
   Promise.resolve().then(()=>{
-    const scoped=observeRun(providerEnv(job.provider,env,job.id,job.policy),sink);
+    const scoped=observeRun(providerEnv(job.provider,env,job.id,job.policy,job),sink);
     const runEnv=job.provider==='local-codex'?scoped:bindJobForgeTools(scoped,job,save);
     return run(request,runEnv,fetch,{id:job.id,state:job.state,progress,loadCompiled,
       checkBrowser:(candidate,compiled,signal)=>reviewDraftBrowser(candidate,compiled,env,signal),
@@ -97,7 +99,7 @@ function start(job,env,run=design){
   }).then(async out=>{
     job.result=await out.json();
     if(!out.ok){job.state.serviceFailures??=[];job.state.serviceFailures.push({at:new Date().toISOString(),stage:job.progress?.stage,partIndex:job.progress?.partIndex,completed:job.progress?.completed,provider:job.provider,retryable:job.result.retryable,status:out.status,error:job.result.error});}
-    const route=!controller.signal.aborted&&!out.ok&&quotaRoute(job.policy,job.provider,job.result,env,job.state.apiQuotaExhausted);
+    const route=!controller.signal.aborted&&!out.ok&&quotaRoute(job.policy,job.provider,job.result,env,job.state.apiQuotaExhausted,job);
     if(route?.next){
       sink?.('provider.switch',{from:job.provider,to:route.next,reason:'api-quota'});
       job.state.apiQuotaExhausted=true;job.state.providerHistory??=[];job.state.providerHistory.push({from:job.provider,to:route.next,reason:'api-quota',at:new Date().toISOString()});
@@ -123,15 +125,18 @@ function start(job,env,run=design){
 export async function designJobs(request,env,{run=design}={}){
   const path=new URL(request.url).pathname;
   if(path==='/api/design-jobs'&&request.method==='POST'){
-    const input=await request.json();
-    try{checkChoice(input.provider,env);}catch(e){return response({error:e.message},e.status);}
+    let input,profile;
+    try{
+      ({input}=await readDesignPayload(request));
+      profile=checkChoice(input,env,request.headers.get('X-Formbench-Provider'));
+    }catch(e){return response({error:e.message},e.status||400);}
     // Validate before persisting or starting a paid background operation.
     const ctx=await readDesignRequest(new Request(request.url,{method:'POST',body:JSON.stringify({...input,action:'generate'})}));
     if(pendingDesignQuestion(ctx))return response({error:answerBeforeStarting},409);
     if(input.forgeProject===undefined && env.FORMBENCH_FORGE_MCP_DEFAULT_PROJECT && !env.FORMBENCH_FORGE_MCP_JOB_ID) {
       input.forgeProject=env.FORMBENCH_FORGE_MCP_DEFAULT_PROJECT;
     }
-    const id=randomUUID(),policy=input.provider??'auto',job={id,policy,provider:initialProvider(policy,env),input:{...input,action:'generate'},state:{},status:'running',createdAt:new Date().toISOString(),progress:{stage:'planning',message:'正在准备设计任务'}};
+    const id=randomUUID(),job={id,...profile,provider:initialProvider(profile.policy,env),input:{...input,action:'generate'},state:{},status:'running',createdAt:new Date().toISOString(),progress:{stage:'planning',message:'正在准备设计任务'}};
     await mkdir(join(root(env),id),{recursive:true,mode:0o700});await atomic(file(env,id),job);start(job,env,run);
     return response(publicJob(job),202);
   }

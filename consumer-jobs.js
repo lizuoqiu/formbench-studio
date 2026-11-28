@@ -2,6 +2,7 @@ const key='formbench.design.pending.v1';
 export function pendingDesignJob(){
   try{const saved=JSON.parse(localStorage.getItem(key));return /^[a-f0-9-]{36}$/.test(saved?.id)&&typeof saved?.input?.prompt==='string'?saved:null;}catch{return null;}
 }
+function clearJob(id){if(pendingDesignJob()?.id===id)remember(null);}
 function remember(value){try{value?localStorage.setItem(key,JSON.stringify(value)):localStorage.removeItem(key);}catch{}}
 const wait=(ms,signal)=>new Promise((resolve,reject)=>{
   const end=()=>{signal?.removeEventListener('abort',abort);resolve();};
@@ -23,20 +24,19 @@ export async function readDesignJob(id,{call,signal,onReconnect}){
     }
   }
 }
-export async function runDesignJob(input,{call,signal,onProgress}){
-  const pending=pendingDesignJob();
+export async function runDesignJob(input,{call,signal,onProgress,resumeJobId,versionContext}){
   const read=id=>readDesignJob(id,{call,signal,onReconnect:onProgress});
-  let job=pending&&JSON.stringify(pending.input)===JSON.stringify(input)?await read(pending.id):await call('design-jobs',input,signal);
-  remember({id:job.id,input});
-  const cancel=()=>{call('design-jobs/'+job.id+'/cancel',{}).catch(()=>{});remember(null);};
+  let job=resumeJobId?await read(resumeJobId):await call('design-jobs',input,signal);
+  remember({id:job.id,input,...(versionContext?{versionContext}:{})});
+  const cancel=()=>{call('design-jobs/'+job.id+'/cancel',{}).catch(()=>{});clearJob(job.id);};
   signal?.addEventListener('abort',cancel,{once:true});
   try{
     while(job.status==='running'){
-      onProgress?.(job.provider&&job.progress&&typeof job.progress==='object'?{...job.progress,provider:job.provider,policy:job.policy??input.provider}:job.progress);
+      onProgress?.(job.progress&&typeof job.progress==='object'?{...job.progress,jobId:job.id,provider:job.provider,policy:job.policy??input.provider,model:job.model??input.model,effort:job.effort??input.effort}:job.progress);
       await wait(1200,signal);
       job=await read(job.id);
     }
-    remember(null);
+    clearJob(job.id);
     if(job.status!=='complete')throw Object.assign(Error(job.error||'这一版仍有问题需要修订。'),{repairCandidate:job.repairCandidate,jobId:job.id,actionRequired:job.actionRequired});
     return job;
   }finally{signal?.removeEventListener('abort',cancel);}

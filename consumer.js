@@ -1,6 +1,7 @@
 import {userProgress} from './consumer-progress.js';
 import {mountQuestions} from './consumer-intake.js';
 import {discussDesign,generateDesign,loadCompletedDesignJob,findProducts,partSearchTerms,pickProduct,makeCart,serviceCapabilities,sampleDesign} from './consumer-service.js';
+import {backendNames,runSelection,selectionChoices,resolveRunSelection} from './consumer-run-selection.js';
 import {pendingDesignJob} from './consumer-jobs.js';
 import {mountConsumerAccount,saveConsumerProject,readConsumerProject} from './consumer-account.js';
 import {currentCadPlan,mountConsumerCad} from './consumer-cad.js';
@@ -10,8 +11,11 @@ import {photoPicker,versionImages} from './consumer-design-images.js';
 import {galleryAsset,loadSharedProject,mountGallery,shareLink,sharedProjectBar,showShareDialog} from './consumer-gallery.js';
 const $=s=>document.querySelector(s),entry=$('#entry'),project=$('#project');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const providerSelect=$('#run-provider'),lunaPolicy='local-codex-luna-max';
-const knownPolicy=value=>Array.from(providerSelect.options).some(option=>option.value===value);
+const providerSelect=$('#run-provider'),modelSelect=$('#run-model'),effortSelect=$('#run-effort');
+function iterationSelection(input){
+  const {provider,...pins}=runSelection(input);
+  return {policy:provider,...pins};
+}
 const modelText=p=>[p.model,p.spec].filter(x=>typeof x==='string'&&x.trim()).filter((v,i,a)=>a.indexOf(v)===i).join(' · ');
 const sourceText=s=>({catalog:'参考模型',cad:'CAD 文件尺寸',datasheet:'型号资料尺寸',estimated:'设计估算',specified:'已指定尺寸'}[s]||'尚未指定');
 const safeUrl=v=>{try{const u=new URL(v);return u.protocol==='https:'||u.protocol==='http:'?u:null}catch{return null}};
@@ -48,7 +52,7 @@ function readIteration(record){
   return {version:Number.isSafeInteger(value?.version)&&value.version>0?value.version:1,conversation,
     ...(Number.isInteger(value?.imageCount)&&value.imageCount>0&&value.imageCount<=3?{imageCount:value.imageCount}:{}),
     ...(typeof value?.previousId==='string'?{previousId:value.previousId}:{}),
-    ...(knownPolicy(value?.policy)?{policy:value.policy}:{})};
+    ...iterationSelection(value)};
 }
 function revisionHistory(){
   if(!projectPrompt&&!iteration.conversation.length)return '';
@@ -64,15 +68,15 @@ function remember(attachmentsReady){
 }
 function notice(id,msg='',href='',label=''){const el=$(id);if(el)el.innerHTML=msg?`<p class="notice">${esc(msg)} ${href?shopLink(href,label):''}</p>`:''}
 const intakeFragment=new URLSearchParams(location.hash.slice(1));
-const freshIntake=new URLSearchParams(location.search).has('new')||intakeFragment.has('wish')||knownPolicy(intakeFragment.get('provider'));
+const freshIntake=new URLSearchParams(location.search).has('new')||intakeFragment.has('wish')||['provider','model','effort'].some(k=>intakeFragment.has(k));
 function clearIntakeRoute(){
   const url=new URL(location.href),hash=new URLSearchParams(url.hash.slice(1));
-  if(!url.searchParams.has('new')&&!hash.has('provider')&&!hash.has('wish'))return;
+  if(!url.searchParams.has('new')&&!['provider','model','effort','wish'].some(k=>hash.has(k)))return;
   url.searchParams.delete('new');
-  hash.delete('provider');hash.delete('wish');url.hash=hash.toString();
+  for(const k of ['provider','model','effort','wish'])hash.delete(k);url.hash=hash.toString();
   history.replaceState(history.state,'',url);
 }
-if(knownPolicy(intakeFragment.get('provider')))providerSelect.value=intakeFragment.get('provider');
+let selectedRun=runSelection(Object.fromEntries(intakeFragment));
 if(intakeFragment.has('wish')){
   $('#wish').value=intakeFragment.get('wish').slice(0,1800);
   const url=new URL(location.href);intakeFragment.delete('wish');url.hash=intakeFragment.toString();history.replaceState(history.state,'',url);
@@ -87,28 +91,72 @@ if(['127.0.0.1','localhost','[::1]'].includes(location.hostname)
   }
 }
 function canHandOff(){return caps.ai===false&&!!localUrl(caps.localUrl)}
-function lunaUnavailable(policy){return policy===lunaPolicy&&!caps.lunaMax&&!canHandOff()}
-function generationLabel(policy,provider){
- if(policy===lunaPolicy)return providerSelect.querySelector('[value="'+lunaPolicy+'"]').textContent;
- const actual=provider||(policy==='auto'?caps.aiProvider:policy);
- const who={'local-codex':'本机 Codex','openai-api':'OpenAI API'}[actual]||'设计服务';
- if(actual!==caps.aiProvider)return who;
- return caps.aiModel?`${who} · 请求模型：${caps.aiModel}`:`${who} · 当前未公开模型名`;
+function renderOptions(select,placeholder,options,value){
+ const items=document.createDocumentFragment();
+ items.append(new Option(placeholder,''));
+ const snapshots=document.createElement('optgroup');
+ snapshots.label='固定日期版本';
+ for(const option of options){
+  const target=option.snapshot?snapshots:items;
+  target.append(new Option(option.label,option.value));
+ }
+ if(snapshots.childElementCount)items.append(snapshots);
+ if(value&&!options.some(option=>option.value===value)){
+  const missing=new Option(value+'（当前不可用）',value);missing.disabled=true;items.append(missing);
+ }
+ select.replaceChildren(items);select.value=value||'';
+}
+function showRunSelection(){
+ const {models,chosen,defaultModel,effortDefault}=selectionChoices(caps,selectedRun),value=selectedRun.provider;
+ if(!Array.from(providerSelect.options).some(o=>o.value===value)){
+   const unknown=new Option(value+'（当前不可用）',value);unknown.disabled=true;providerSelect.add(unknown);
+ }
+ providerSelect.value=value;
+ for(const o of providerSelect.options)if(Object.hasOwn(backendNames,o.value)){
+  o.disabled=caps.ai!==undefined&&!canHandOff()&&!caps.designProviders?.some(p=>p.id===o.value);
+ }
+ modelSelect.disabled=!models.length&&!selectedRun.model;
+ effortSelect.disabled=!chosen?.efforts.length&&!selectedRun.effort;
+ renderOptions(modelSelect,defaultModel?'服务默认 · '+defaultModel:'服务默认',models.map(m=>({value:m.id,label:m.label,snapshot:/-\d{4}-\d{2}-\d{2}$/.test(m.id)})),selectedRun.model);
+ const effortLabel=selectedRun.model?'模型默认':'服务默认';
+ renderOptions(effortSelect,effortLabel+(effortDefault?' · '+effortDefault:''),(chosen?.efforts||[]).map(e=>({value:e,label:e})),selectedRun.effort);
+}
+function generationLabel(selection,activeProvider){
+ const actual=activeProvider||(selection.provider==='auto'?caps.aiProvider:selection.provider);
+ const who=(selection.provider==='auto'&&!activeProvider&&caps.designProviders?.length>1?'自动 · 首选':'')+(backendNames[actual]||'自动选择服务');
+ const config=caps.designProviders?.find(p=>p.id===actual);
+ const chosen=resolveRunSelection(caps,selection).request;
+ const model=selection.model||chosen?.model||config?.model||(actual===caps.aiProvider?caps.aiModel:null);
+ const effort=selection.effort||chosen?.effort||config?.effort;
+ return model?who+' · 请求模型：'+model+(effort?' · '+effort:''):who;
 }
 function capabilityHint(){
  if(!$('#entry-progress').hidden||draft)return;
- const policy=providerSelect.value,unavailable=lunaUnavailable(policy),local=canHandOff();
- providerSelect.querySelector('[value="'+lunaPolicy+'"]').disabled=lunaUnavailable(lunaPolicy);
- const model=$('#selected-model');model.hidden=!caps.ai&&policy!==lunaPolicy;
- model.textContent=model.hidden?'':generationLabel(policy);
- $('#generate').disabled=unavailable||(!caps.ai&&!local);
+ showRunSelection();
+ const local=canHandOff(),result=resolveRunSelection(caps,selectedRun);
+ const badge=$('#selected-model');badge.hidden=!caps.ai&&!selectedRun.model;
+ badge.textContent=badge.hidden?'':generationLabel(selectedRun);
+ $('#generate').disabled=local?false:!!result.error||!caps.ai;
  $('#generate').textContent=local?'在本机生成':'生成设计';
- const message=unavailable?'当前工作台未提供 GPT‑6‑Luna / max。请选择其他运行方式。':local?'生成新方案将在本机工作台继续。':caps.ai===false?'此设备还没有接好设计服务，可以先查看示例。':'';
- notice('#entry-notice',message);
+ notice('#entry-notice',local?'生成新方案将在本机工作台继续。':result.error||(!caps.ai?'此设备还没有接好设计服务，可以先查看示例。':''));
 }
-providerSelect.addEventListener('change',capabilityHint);
+providerSelect.addEventListener('change',()=>{
+ selectedRun={provider:providerSelect.value};capabilityHint();
+});
+modelSelect.addEventListener('change',()=>{
+ selectedRun=runSelection({provider:selectedRun.provider,model:modelSelect.value});capabilityHint();
+});
+effortSelect.addEventListener('change',()=>{
+ selectedRun=runSelection({...selectedRun,effort:effortSelect.value});capabilityHint();
+});
+window.addEventListener('hashchange',()=>{
+ if(entry.hidden||draft)return;
+ const link=new URLSearchParams(location.hash.slice(1));
+ if(!['provider','model','effort'].some(k=>link.has(k)))return;
+ selectedRun=runSelection(Object.fromEntries(link));capabilityHint();
+});
 const capabilitiesReady=serviceCapabilities().then(v=>{caps=v||{};entryPhotos.refresh();revisionPhotos?.refresh();if(!entry.hidden)capabilityHint();else if($('#buy')){rows.forEach((_,i)=>refreshRow(i));syncCart()}}).catch(()=>{});
-function showEntry(){stopDraft();clearIntakeRoute();providerSelect.value='auto';entryPhotos.clear();revisionPhotos=null;syncExampleUrl();progress();projectId=null;projectPrompt='';design=null;sharedProject=null;savedCadUrl=null;copyOrigin=null;generation++;cartVersion++;cartBusy=false;cadDispose?.();cadDispose=null;entry.hidden=false;project.hidden=true;project.replaceChildren();$('#back').hidden=true;$('#generate').disabled=false;$('#generate').textContent='生成设计';$('#sample').disabled=false;notice('#entry-notice');capabilityHint();window.scrollTo(0,0);$('#wish').focus()}
+function showEntry(){stopDraft();clearIntakeRoute();selectedRun=runSelection();entryPhotos.clear();revisionPhotos=null;syncExampleUrl();progress();projectId=null;projectPrompt='';design=null;sharedProject=null;savedCadUrl=null;copyOrigin=null;generation++;cartVersion++;cartBusy=false;cadDispose?.();cadDispose=null;entry.hidden=false;project.hidden=true;project.replaceChildren();$('#back').hidden=true;$('#generate').disabled=false;$('#generate').textContent='生成设计';$('#sample').disabled=false;notice('#entry-notice');capabilityHint();window.scrollTo(0,0);$('#wish').focus()}
 $('#back').onclick=()=>{showEntry();$('#wish').value=''};
 function progress(phase){
   const node=$('#entry-progress');node.hidden=!phase;$('#intent').setAttribute('aria-busy',String(!!phase));
@@ -122,22 +170,25 @@ function provenance(d){
   const path={'openai-api':'OpenAI API','local-codex':'本机 Codex'}[g.provider];
   if(!path)return '<span class="model-stamp">生成模型：未记录</span>';
   const evidence=g.modelSource==='response'&&g.modelId?`响应模型：${g.modelId}`:g.modelSource==='configured'&&g.modelId?`请求指定模型：${g.modelId}（响应未披露）`:'服务未披露具体模型';
+  const effort=g.reasoning?.effort?' · 推理档位：'+esc(g.reasoning.effort):'';
   const url=safeUrl(g.skill?.sourceUrl);
   const label=g.skill?.name?esc(g.skill.name):'';
   const skill=label?(url?` · <a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer" title="${esc(g.skill.revision||'建模指导来源')}">${label}</a>`:` · ${label}`):'';
   const projectGuide=g.skill?.project?.name==='interaction-hardware'?` · 装配建模规范 ${esc(g.skill.project.revision)}`:'';
-  return `<span class="model-stamp">${esc(path)} · ${esc(evidence)}${skill}${projectGuide}</span>${g.reviewNote?`<details class="review-note"><summary>几何复核</summary><p>${esc(g.reviewNote)}</p></details>`:''}`;
+  return `<span class="model-stamp">${esc(path)} · ${esc(evidence)}${effort}${skill}${projectGuide}</span>${g.reviewNote?`<details class="review-note"><summary>几何复核</summary><p>${esc(g.reviewNote)}</p></details>`:''}`;
 }
 function setDraftBusy(state,phase=''){
   const initial=state.mode==='new';
+  if(phase?.jobId)state.resumeJobId=phase.jobId;
   state.photoInput?.lock(!!draft);
   const field=$(initial?'#wish':'#revision-prompt');
   const submit=$(initial?'#generate':'#revise-design');
   if(field)field.readOnly=!!draft;
   if(submit)submit.disabled=!!draft;
   if(initial){
-    providerSelect.disabled=!!draft;
-    if(phase?.provider){clearIntakeRoute();$('#selected-model').textContent=generationLabel(phase.policy??state.policy,phase.provider)}
+    for(const select of [providerSelect,modelSelect,effortSelect])select.disabled=!!draft;
+    if(phase?.jobId)clearIntakeRoute();
+    if(phase?.provider){$('#selected-model').textContent=generationLabel(runSelection({policy:phase.policy??state.policy,model:phase.model??state.model,effort:phase.effort??state.effort}),phase.provider)}
     progress(phase);
     if(phase==='discuss'){
       $('#build-title').textContent='正在读取需求';
@@ -199,7 +250,7 @@ async function requestDraft(state,action){
   try{
     state.images??=await state.photoInput?.selected()??[];
     if(draft!==state)return;
-    const context={...(state.policy?{provider:state.policy}:{}),prompt:state.prompt,conversation:state.conversation,discussionStart:state.discussionStart,...(state.baseDesign?{baseDesign:state.baseDesign}:{}),...(state.images.length?{images:state.images}:{}),...(state.repairCandidate?{repairCandidate:state.repairCandidate}:{})};
+    const context={...runSelection(state),prompt:state.prompt,conversation:state.conversation,discussionStart:state.discussionStart,...(state.baseDesign?{baseDesign:state.baseDesign}:{}),...(state.images.length?{images:state.images}:{}),...(state.repairCandidate?{repairCandidate:state.repairCandidate}:{})};
     let d;
     if(action==='discuss'){
       const decision=await discussDesign(context,signal);
@@ -212,15 +263,15 @@ async function requestDraft(state,action){
     }
     if(!d){
       state.lastAction='generate';
-      d=await generateDesign(state.prompt,{context,signal,iterative:caps.designJobs,onProgress:phase=>{if(draft===state)setDraftBusy(state,phase)}});
+      d=await generateDesign(state.prompt,{context,signal,iterative:caps.designJobs,resumeJobId:state.resumeJobId,versionContext:{version:state.version,previousId:state.previousId},onProgress:phase=>{if(draft===state)setDraftBusy(state,phase)}});
     }
     if(draft!==state)return;
-    const next={version:state.version,conversation:state.conversation,...(knownPolicy(state.policy)?{policy:state.policy}:{}),...(state.images.length?{imageCount:state.images.length}:{}),...(state.previousId?{previousId:state.previousId}:{})};
+    const next={version:state.version,conversation:state.conversation,...iterationSelection(state),...(state.images.length?{imageCount:state.images.length}:{}),...(state.previousId?{previousId:state.previousId}:{})};
     if(state.previousId&&sample)remember();
     await showProject(d,false,{prompt:state.prompt,iteration:next,...(d.generation?.cadUrl?{savedCadUrl:new URL(d.generation.cadUrl,location.origin).href}:{})},state.images);
   }catch(error){
     if(draft!==state)return;
-    if(error?.jobId)state.jobId=error.jobId;
+    if(error?.jobId){state.jobId=error.jobId;delete state.resumeJobId;}
     if(error?.repairCandidate){state.repairCandidate=error.repairCandidate;state.question=null;}
     state.stopReason=error?.actionRequired;state.busy=false;setDraftBusy(state);renderDiscussion(state,error?.message||'设计服务暂时无法连接。');
   }
@@ -231,13 +282,13 @@ function startDraft(mode,prompt,feedback=''){
   const conversation=revision?structuredClone(iteration.conversation):[];
   const discussionStart=conversation.length;
   if(revision)conversation.push({role:'user',text:feedback});
-  const policy=revision?(iteration.policy||'auto'):providerSelect.value;
-  if(lunaUnavailable(policy)){
-    const message='当前工作台未提供此项目选用的 GPT‑6‑Luna / max。';
-    if(revision)$('#revision-status').textContent=message;else notice('#entry-notice',message);
+  const selection=revision?runSelection(iteration):selectedRun;
+  const {error,request}=resolveRunSelection(caps,selection);
+  if(error){
+    if(revision)$('#revision-status').textContent=error;else notice('#entry-notice',error);
     return;
   }
-  const state={mode,prompt,policy,conversation,discussionStart,photoInput:revision?revisionPhotos:entryPhotos,version:revision?iteration.version+1:1,
+  const state={mode,prompt,...iterationSelection(request),conversation,discussionStart,photoInput:revision?revisionPhotos:entryPhotos,version:revision?iteration.version+1:1,
     baseDesign:revision?structuredClone({...design,summary:design.summary||design.name,steps:Array.isArray(design.steps)?design.steps:[]}):null,previousId:revision?projectId:null,
     controller:new AbortController(),panel:$(revision?'#revision-conversation':'#entry-conversation')};
   draft=state;requestDraft(state,'discuss');
@@ -246,7 +297,7 @@ $('#intent').onsubmit=e=>{
   e.preventDefault();const p=$('#wish').value.trim();const local=localUrl(caps.localUrl);
   if(!caps.ai&&local){
     const u=new URL(local);u.searchParams.set('new','1');
-    u.hash=new URLSearchParams({...(p?{wish:p}:{}),...(providerSelect.value!=='auto'?{provider:providerSelect.value}:{})}).toString();
+    u.hash=new URLSearchParams({...(p?{wish:p}:{}),...selectedRun}).toString();
     window.open(u.href,'_blank','noopener,noreferrer');return;
   }
   if(!p){$('#wish').focus();notice('#entry-notice','先写一句你想实现的功能。');return}
@@ -296,9 +347,9 @@ async function openCompletedJob(id){
   stopDraft();const run=++generation;
   notice('#entry-notice','正在打开设计…');
   try{
-    const {design:d,prompt,policy}=await loadCompletedDesignJob(id);
+    const {design:d,prompt,policy,model,effort}=await loadCompletedDesignJob(id);
     if(run!==generation)return;
-    await showProject(d,false,{id,prompt,iteration:{policy},...(d.generation?.cadUrl?{savedCadUrl:new URL(d.generation.cadUrl,location.origin).href}:{})});
+    await showProject(d,false,{id,prompt,iteration:{policy,model,effort},...(d.generation?.cadUrl?{savedCadUrl:new URL(d.generation.cadUrl,location.origin).href}:{})});
     const url=new URL(location.href);url.searchParams.set('job',id);history.replaceState(history.state,'',url);
     remember();notice('#entry-notice');
   }catch(error){if(run===generation)notice('#entry-notice',error.message);}
@@ -523,9 +574,10 @@ async function showProject(d,isSample,record={},newImages=null){if(!d||!Array.is
     if(!saved&&projectId===photoId)revisionPhotos?.message('照片本次可用，重新打开前请保留原图再添加。');
   });
   const revisionField=$('#revision-prompt');
-  if(incomingRevision){revisionField.value=incomingRevision;incomingRevision='';revisionField.focus({preventScroll:true})}
-  $('#revise-design').disabled=lunaUnavailable(iteration.policy);
-  if($('#revise-design').disabled)$('#revision-status').textContent='当前工作台未提供此项目选用的 GPT‑6‑Luna / max。';
+  if(incomingRevision){Object.assign(iteration,iterationSelection(Object.fromEntries(intakeFragment)));revisionField.value=incomingRevision;incomingRevision='';revisionField.focus({preventScroll:true})}
+  const revisionError=canHandOff()?'':resolveRunSelection(caps,iteration).error;
+  $('#revise-design').disabled=!!revisionError;
+  if(revisionError)$('#revision-status').textContent=revisionError;
   if(!caps.ai&&localUrl(caps.localUrl))$('#revise-design').textContent=exampleAsset?'在本机继续修改':'在本机新建设计';
   mount();renderList();syncCart();window.scrollTo(0,0);const queue=rows.flatMap((r,i)=>r.searching?[i]:[]);await Promise.all(Array.from({length:Math.min(3,queue.length)},async()=>{while(queue.length&&generation===run){await lookup(queue.shift(),run)}}))}
 async function lookup(i,run){const p=design.parts[i],r=rows[i],serial=++r.serial;r.searching=true;try{const x=await findProducts(p);if(run!==generation||serial!==r.serial)return;r.searchUrl=market(x?.searchUrl)?.href||defaultSearch(p);r.candidates=(x?.candidates||[]).filter(c=>productUrl(c?.url));r.choice=r.candidates.length===1?0:-1}catch{if(run!==generation||serial!==r.serial)return;r.searchUrl=defaultSearch(p)}finally{if(run===generation&&serial===r.serial){r.searching=false;refreshRow(i);syncCart()}}}
@@ -641,13 +693,15 @@ project.addEventListener('submit',e=>{
     e.preventDefault();const field=$('#revision-prompt'),feedback=field.value.trim();
     if(!caps.ai&&localUrl(caps.localUrl)){
       const target=new URL(localUrl(caps.localUrl));
+      const fragment=new URLSearchParams(runSelection(iteration));
       if(exampleAsset){
         target.searchParams.set('example',fistAsset(exampleAsset)?'fist':'status');
         if(fistAsset(exampleAsset))target.searchParams.set('version',String(iteration.version));
-        if(feedback)target.hash=new URLSearchParams({feedback}).toString();
-      }else if(feedback){
-        target.hash=new URLSearchParams({wish:feedback}).toString();
+        if(feedback)fragment.set('feedback',feedback);
+      }else{
+        target.searchParams.set('new','1');if(feedback)fragment.set('wish',feedback);
       }
+      target.hash=fragment.toString();
       window.open(target.href,'_blank','noopener,noreferrer');
       $('#revision-status').textContent=exampleAsset?'已打开本机示例，可以在那里确认修改意见。':'本机工作室会带上本次输入，请补充原方案的要求。';
       return;
@@ -741,12 +795,12 @@ capabilitiesReady.then(()=>{
   const pending=pendingDesignJob();
   if(!caps.designJobs||!pending||draft||freshIntake||location.search)return;
   if(!entry.hidden){
-    const input=pending.input;
+    const input=pending.input,previous=pending.versionContext||{};
     $('#wish').value=input.prompt;
-    providerSelect.value=knownPolicy(input.provider)?input.provider:'auto';
-    $('#selected-model').textContent=generationLabel(providerSelect.value);
-    const state={mode:'new',prompt:input.prompt,policy:input.provider,conversation:input.conversation||[],discussionStart:input.discussionStart||0,
-      images:input.images||[],baseDesign:input.baseDesign||null,repairCandidate:input.repairCandidate||null,version:input.baseDesign?2:1,
+    selectedRun=runSelection(input);showRunSelection();
+    $('#selected-model').textContent=generationLabel(selectedRun);
+    const state={mode:'new',prompt:input.prompt,...iterationSelection(input),resumeJobId:pending.id,conversation:input.conversation||[],discussionStart:input.discussionStart||0,
+      images:input.images||[],baseDesign:input.baseDesign||null,repairCandidate:input.repairCandidate||null,version:Number.isSafeInteger(previous.version)&&previous.version>0?previous.version:input.baseDesign?2:1,previousId:typeof previous.previousId==='string'?previous.previousId:null,
       controller:new AbortController(),panel:$('#entry-conversation')};
     draft=state;requestDraft(state,'generate');
   }

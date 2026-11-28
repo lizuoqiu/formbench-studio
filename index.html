@@ -41,7 +41,22 @@
             <button id="generate" type="submit" disabled class="primary">生成设计</button>
           </div>
         </form>
-        <details class="run-options"><summary>运行方式</summary><label>生成服务 <select id="run-provider"><option value="auto">自动 · 优先 API，额度用完后在本机继续</option><option value="openai-api">仅使用 API</option><option value="local-codex">仅使用本机 Codex</option><option value="local-codex-luna-max">本机 Codex · GPT‑6‑Luna / max</option></select></label></details>
+        <details class="run-options">
+          <summary>运行方式</summary>
+          <div class="run-settings">
+            <label class="run-service" for="run-provider">生成服务
+              <select id="run-provider">
+                <option value="auto">自动 · API 额度用完转本机</option>
+                <option value="openai-api">OpenAI API</option>
+                <option value="local-codex">本机 Codex</option>
+              </select>
+            </label>
+            <div class="run-model-settings">
+              <label for="run-model">模型<select id="run-model" disabled></select></label>
+              <label for="run-effort">推理强度<select id="run-effort" disabled></select></label>
+            </div>
+          </div>
+        </details>
         <div id="entry-progress" hidden>
           <div class="build-glyph" aria-hidden="true"><i></i><i></i><i></i></div>
           <div role="status" aria-live="polite"><b id="build-title"></b><p id="build-hint"></p></div>
