@@ -1,6 +1,13 @@
 import {reviewedFixture,revisionFixture} from './test-fixtures/design-review.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {debugSink} from './debug-log.mjs';
+import {routedDiscussion} from './design-provider.mjs';
+import {observeRun} from './run-events.mjs';
 import {design} from './design.mjs';
 import {readDesignRequest} from './design-conversation.mjs';
 import {designJobs} from './design-jobs.mjs';
@@ -132,6 +139,86 @@ test('questions that repeatedly fail the ordinary-user review are never displaye
  assert.equal(result.status,502);
  const body=await result.json();assert.equal(body.questions,undefined);assert.equal(body.decision,undefined);
  assert.equal(model.seen.length,4);
+});
+
+test('saved interview diagnostics distinguish structural failures and review rewrites without storing interview text',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'formbench-intake-log-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const settings={...env,FORMBENCH_DEBUG:'1',FORMBENCH_DEBUG_DIR:dir},date='2026-11-29';
+ const prompt='PrivateUserPrompt',answer='PrivateUserAnswer',question='PrivateModelQuestion',feedback='PrivateReviewerFeedback';
+ const options=['PrivateFirstChoice','PrivateSecondChoice'];
+ const previous={...use,question,options},newQuestion={...use,question:'NewPrivateQuestion',options};
+ const conversation=[{role:'assistant',text:question+'（'+options.join(' / ')+'）',topic:'use'},{role:'user',text:answer}];
+ const proposal=(questions,outcome=stated(answer))=>author({outcome,questions});
+ const inspectReviewContract=body=>{
+  const format=body.text.format,fields=format.schema.properties;
+  assert.equal(format.strict,true);
+  assert.ok(['reasonCode','questionIndex'].every(key=>format.schema.required.includes(key)));
+  for(const code of ['none','technical-choice','already-answered','premature-ready'])assert.ok(fields.reasonCode.enum.includes(code));
+  for(const code of fields.reasonCode.enum)assert.ok(body.instructions.includes(code),code);
+  assert.equal(fields.questionIndex.type,'integer');assert.deepEqual(fields.questionIndex.enum,[-1,0,1,2,3]);
+  for(const term of ['reasonCode','questionIndex','-1'])assert.ok(body.instructions.includes(term));
+ };
+ const reviewed=(value,inspect)=>({stage:'hardware_clarification_review',value,inspect});
+ const rewrite=(reasonCode,questionIndex)=>reviewed({verdict:'rewrite',feedback,reasonCode,questionIndex},inspectReviewContract);
+ const confirmed=reviewed({verdict:'pass',feedback:'',reasonCode:'none',questionIndex:-1});
+ const invalidLabel='PrivateReviewerReason';
+ const cases=[
+  {turns:[proposal([],stated('UnfoundedPrivateQuote')),proposal([goal,{...newQuestion,options:[options[0]]}])],
+   rechecks:[{attempt:1,reason:'structure',kind:'outcome-quote-unmatched'},
+    {attempt:2,reason:'structure',kind:'options-single',questionIndex:1}]},
+  {turns:[proposal([previous]),proposal([newQuestion]),audit('rewrite',feedback)],
+   rechecks:[{attempt:1,reason:'structure',kind:'questions-all-repeated'},
+    {attempt:2,reason:'question-review',kind:'reviewer-rewrite-unspecified'}]},
+  {turns:[proposal([goal,newQuestion]),rewrite('technical-choice',1),proposal([newQuestion]),rewrite('already-answered',0)],
+   rechecks:[{attempt:1,reason:'question-review',kind:'technical-choice',questionIndex:1},
+    {attempt:2,reason:'question-review',kind:'already-answered',questionIndex:0}]},
+  {turns:[proposal([]),rewrite('premature-ready',-1),proposal([newQuestion]),confirmed],
+   rechecks:[{attempt:1,reason:'question-review',kind:'premature-ready'}],passes:true},
+  ...[
+   {receipt:{questionIndex:0},diagnostic:'reviewer-reason-invalid',safe:{kind:'reviewer-rewrite-unspecified',questionIndex:0}},
+   {receipt:{reasonCode:'technical-choice'},diagnostic:'reviewer-question-index-invalid',safe:{kind:'technical-choice'}},
+   {receipt:{reasonCode:invalidLabel,questionIndex:0},diagnostic:'reviewer-reason-invalid',safe:{kind:'reviewer-rewrite-unspecified',questionIndex:0}},
+   {receipt:{reasonCode:'technical-choice',questionIndex:1},diagnostic:'reviewer-question-index-invalid',safe:{kind:'technical-choice'}}
+  ].map(({receipt,diagnostic,safe})=>({
+    turns:[proposal([goal]),reviewed({verdict:'rewrite',feedback,...receipt}),
+     {...proposal([newQuestion]),inspect:body=>assert.equal(JSON.parse(body.input.at(-1).content).feedback,feedback)},confirmed],
+    rechecks:[{attempt:1,reason:'question-review',...safe}],diagnostics:[diagnostic],passes:true
+  })),
+  {turns:[proposal([newQuestion]),reviewed({verdict:'pass',feedback:'',reasonCode:invalidLabel,questionIndex:42})],
+   rechecks:[],diagnostics:['reviewer-reason-invalid','reviewer-question-index-invalid'],passes:true},
+  {turns:[proposal([newQuestion]),reviewed({verdict:invalidLabel,feedback,reasonCode:'technical-choice',questionIndex:0})],
+   rechecks:[{attempt:1,reason:'question-review',kind:'reviewer-verdict-invalid'}]},
+  {turns:[proposal([newQuestion]),reviewed({verdict:'rewrite',reasonCode:'technical-choice',questionIndex:0})],
+   rechecks:[{attempt:1,reason:'question-review',kind:'reviewer-feedback-missing'}]},
+  {turns:[proposal([newQuestion]),confirmed],rechecks:[],passes:true},
+  {turns:[proposal([{...newQuestion,options:[options[0],options[0]]}]),proposal([newQuestion]),audit('pass')],
+   rechecks:[{attempt:1,reason:'structure',kind:'options-duplicate',questionIndex:0}],passes:true}
+ ];
+ for(const {turns,rechecks,diagnostics=[],passes} of cases){
+  const id=randomUUID(),model=scriptedInterview(...turns);
+  const sink=debugSink(settings,id,{now:()=>new Date(date+'T10:00:00Z'),output:()=>{}});
+  const result=await routedDiscussion(req({action:'discuss',prompt,conversation}),observeRun(settings,sink),
+   {sink,run:(request,service)=>design(request,service,model.send)});
+  assert.deepEqual(model.seen,turns.map(turn=>turn.stage));
+  assert.equal(result.status,passes?200:502);
+  const reply=await result.json();
+  if(passes)assert.deepEqual(reply.questions,[visible(newQuestion)]);
+  else {assert.equal(reply.questions,undefined);assert.equal(reply.decision,undefined);}
+  const raw=await readFile(join(dir,date+'.jsonl'),'utf8');
+  for(const value of [prompt,answer,question,feedback,invalidLabel,...options,newQuestion.question,'UnfoundedPrivateQuote'])
+   assert.equal(raw.includes(value),false,'The diagnostic log must not include interview content');
+  const events=raw.trim().split('\n').map(line=>JSON.parse(line)).filter(row=>row.id===id);
+  const actual=events.filter(row=>row.event==='discussion.recheck').map(({attempt,reason,kind,questionIndex})=>({
+    attempt,reason,...(kind!==undefined?{kind}:{}),...(questionIndex!==undefined?{questionIndex}:{})}));
+  assert.deepEqual(actual,rechecks);
+  const metadataProblems=events.filter(row=>row.event==='discussion.diagnostic-invalid');
+  assert.deepEqual(metadataProblems.map(({attempt,reason,kind})=>[attempt,reason,kind]),
+   diagnostics.map(kind=>[1,'question-review',kind]));
+  assert.equal(events.at(-1).event,passes?'discussion.finish':'discussion.stop');
+  assert.equal(events.at(-1).statusCode,result.status);
+  assert.deepEqual(events.filter(row=>row.event==='discussion.decision').map(({decision,count})=>[decision,count]),
+   passes?[['ask',1]]:[]);
+ }
 });
 
 test('the interview returns independent model-authored choices together, with the unresolved outcome first',async()=>{
