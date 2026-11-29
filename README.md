@@ -21,11 +21,11 @@ node tools/build.mjs
 node server/local.mjs
 ```
 
-打开 <http://127.0.0.1:4173/>。GitHub Pages 提供静态用户端、示例 CAD 及浏览器加购助手。Mac 本机默认先用 OpenAI API，所有配置密钥均明确用尽额度才切换到本机 Codex；两者均用尽即停止。用 `FORMBENCH_ALLOW_LOCAL_CODEX=1` 启用本机接力；增加 `FORMBENCH_DEBUG=1` 可在终端与本机日志中跟踪进度。在高级选项也可以指定只用其中一种。私有 Worker 只能运行 API，需配置密钥和 `OPENAI_MODEL`。本机使用被 Git 忽略的 `.env.local`，Worker 使用服务端秘密变量。网页不接触密钥。
+打开 <http://127.0.0.1:4173/>。GitHub Pages 提供静态用户端、示例 CAD 及浏览器加购助手。Mac 工作台默认优先使用 OpenAI API。自动模式遇到 API 请求或 token 速率限制时，立即由本机 Codex 接续当前任务。遇到账单或余额上限时，先尝试已配置的备用密钥，全部耗尽后转本机。用 `FORMBENCH_ALLOW_LOCAL_CODEX=1` 启用本机接力；增加 `FORMBENCH_DEBUG=1` 可在终端与本机日志中跟踪进度。在高级选项也可以指定只用其中一种。私有 Worker 只能运行 API，需配置密钥和 `OPENAI_MODEL`。本机使用被 Git 忽略的 `.env.local`，Worker 使用服务端秘密变量。网页不接触密钥。
 
-保留主密钥 `OPENAI_API_KEY`，备用密钥依次写入 `OPENAI_API_KEY_2`、`OPENAI_API_KEY_3` 等。当前密钥明确耗尽余额、达到组织/项目支出上限或组织用量上限时，后台自动用下一把不同密钥重试当前步骤；HTTP 和生成中的流式错误都支持切换。成功后继续使用可用密钥，本机运行期间跳过已耗尽项。普通速率限制、网络、鉴权或模型权限错误不触发额度切换。所有备用密钥使用同一个 `OPENAI_MODEL` 和 `OPENAI_REASONING_EFFORT`；当前本机设为 `gpt-6.2-sol` / `max`。同组织的密钥仍共享该组织的余额或上限。
+保留主密钥 `OPENAI_API_KEY`，备用密钥依次写入 `OPENAI_API_KEY_2`、`OPENAI_API_KEY_3` 等。当前密钥明确耗尽余额、达到组织/项目支出上限或组织用量上限时，后台自动用下一把不同密钥重试当前步骤；HTTP 和生成中的流式错误都支持切换。成功后继续使用可用密钥，本机运行期间跳过已耗尽项。速率限制会直接触发自动模式的本机接力。网络、鉴权或模型权限错误保留各自的处理方式。所有备用密钥使用同一个 `OPENAI_MODEL` 和 `OPENAI_REASONING_EFFORT`；当前本机设为 `gpt-6.2-sol` / `max`。同组织的密钥仍共享该组织的余额或上限。
 
-修改 `.env.local` 后重启本机服务加载配置。在自动模式下，所有 API 密钥明确达到额度上限后会交给已启用的本机 Codex；本机 Codex 也达到额度上限时才保存进度并停止。仅 API 模式在所有密钥达到上限时停止。恢复额度后用原任务的“继续”重新检查；本机重启会重建密钥状态。密钥仅用于服务端请求，任务、日志和前端不保存明文；切换日志只记录配置项名称。Cloudflare 的切换在请求内执行，不能据此声称已部署本机的持久任务。
+修改 `.env.local` 后重启本机服务加载配置。自动接力保留原任务、访谈答案及显式指定的模型和推理档位，后续生成步骤沿用本机 Codex。两端均受限时保留进度并停止。仅 API 模式遇到速率限制或所有密钥均达到额度上限时停止。服务恢复后可从原任务继续。密钥仅用于服务端请求，任务、日志和前端不保存明文；切换日志只记录配置项名称。Cloudflare 的切换在请求内执行，不能据此声称已部署本机的持久任务。
 
 本机 Codex 首次查零件资料默认使用 `gpt-6.2-sol` 的 `medium` 推理。可用 `FORMBENCH_LOCAL_CODEX_LOOKUP_MODEL` 和 `FORMBENCH_LOCAL_CODEX_LOOKUP_EFFORT` 配置这一步，例如本机账号已提供的 `gpt-6-luna` 和 `medium`。关键接口复核、建模、整机设计和评审沿用主模型及其推理档位。调试日志记录每次实际使用的模型、档位和耗时。
 

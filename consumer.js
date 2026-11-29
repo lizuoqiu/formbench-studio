@@ -2,7 +2,7 @@ import {userProgress} from './consumer-progress.js';
 import {mountQuestions} from './consumer-intake.js';
 import {discussDesign,generateDesign,loadCompletedDesignJob,findProducts,partSearchTerms,pickProduct,makeCart,serviceCapabilities,sampleDesign} from './consumer-service.js';
 import {backendNames,runSelection,selectionChoices,resolveRunSelection} from './consumer-run-selection.js';
-import {pendingDesignJob} from './consumer-jobs.js';
+import {pendingDesignJob,forgetPendingDesignJob} from './consumer-jobs.js';
 import {mountConsumerAccount,saveConsumerProject,readConsumerProject} from './consumer-account.js';
 import {currentCadPlan,mountConsumerCad} from './consumer-cad.js';
 import {buildAssemblyWiring} from './assembly-wires.js';
@@ -177,9 +177,16 @@ function provenance(d){
   const projectGuide=g.skill?.project?.name==='interaction-hardware'?` · 装配建模规范 ${esc(g.skill.project.revision)}`:'';
   return `<span class="model-stamp">${esc(path)} · ${esc(evidence)}${effort}${skill}${projectGuide}</span>${g.reviewNote?`<details class="review-note"><summary>几何复核</summary><p>${esc(g.reviewNote)}</p></details>`:''}`;
 }
+function attachDraftJob(state,id){
+  if(!id||state.jobId===id)return;
+  state.jobId=id;
+  // A reload follows this draft, including a revision started from an example or job link.
+  clearIntakeRoute();
+  if(state.mode==='revision')syncExampleUrl();
+}
 function setDraftBusy(state,phase=''){
   const initial=state.mode==='new';
-  if(phase?.jobId)state.resumeJobId=phase.jobId;
+  attachDraftJob(state,phase?.jobId);
   state.photoInput?.lock(!!draft);
   const field=$(initial?'#wish':'#revision-prompt');
   const submit=$(initial?'#generate':'#revise-design');
@@ -187,7 +194,6 @@ function setDraftBusy(state,phase=''){
   if(submit)submit.disabled=!!draft;
   if(initial){
     for(const select of [providerSelect,modelSelect,effortSelect])select.disabled=!!draft;
-    if(phase?.jobId)clearIntakeRoute();
     if(phase?.provider){$('#selected-model').textContent=generationLabel(runSelection({policy:phase.policy??state.policy,model:phase.model??state.model,effort:phase.effort??state.effort}),phase.provider)}
     progress(phase);
     if(phase==='discuss'){
@@ -202,6 +208,7 @@ function setDraftBusy(state,phase=''){
 function stopDraft(){
   if(!draft)return;
   const state=draft;draft=null;state.controller.abort();
+  if(state.jobId)forgetPendingDesignJob(state.jobId);
   state.panel.replaceChildren();setDraftBusy(state);
 }
 function renderDiscussion(state,error=''){
@@ -214,12 +221,18 @@ function renderDiscussion(state,error=''){
     panel.querySelector('#cancel-discussion').onclick=stopDraft;
     return;
   }
+  const retry=()=>requestDraft(state,state.jobId?'retry':state.lastAction);
+  const retryButton='<button type="button" class="small-button" id="retry-discussion">重试</button>';
   if(['providers-exhausted','codex-quota','api-billing','independent-hardware'].includes(state.stopReason)){
-    panel.innerHTML=`<div class="discussion-card"><b>生成已停止</b><p role="alert">${esc(error)}</p><div class="discussion-controls">${reviewLink}<button type="button" class="discussion-link" id="close-stopped">返回编辑</button></div></div>`;panel.querySelector('#close-stopped').onclick=stopDraft;return;
+    const canResume=state.jobId&&state.stopReason!=='independent-hardware';
+    panel.innerHTML=`<div class="discussion-card"><b>生成已停止</b><p role="alert">${esc(error)}</p><div class="discussion-controls">${reviewLink}${canResume?retryButton:''}<button type="button" class="discussion-link" id="close-stopped">返回编辑</button></div></div>`;
+    panel.querySelector('#close-stopped').onclick=stopDraft;
+    if(canResume)panel.querySelector('#retry-discussion').onclick=retry;
+    return;
   }
   if(state.repairCandidate){
     panel.innerHTML=`<div class="discussion-card"><h3>方案尚未通过评审</h3>${error?`<p role="alert" class="discussion-error">${esc(error)}</p>`:''}<details><summary>查看检查结果</summary><ul>${state.repairCandidate.issues.map(issue=>`<li>${esc(issue)}</li>`).join('')}</ul></details><p>本次需求和照片已保留。修订后会重新检查，当前草稿尚未保存为项目。</p><div class="discussion-controls">${reviewLink}<button type="button" class="small-button" id="repair-discussion">按评审意见修订</button>${cancel}</div></div>`;
-    panel.querySelector('#repair-discussion').onclick=()=>requestDraft(state,'generate');
+    panel.querySelector('#repair-discussion').onclick=retry;
     panel.querySelector('#cancel-discussion').onclick=stopDraft;
     return;
   }
@@ -237,10 +250,11 @@ function renderDiscussion(state,error=''){
     },stopDraft);
     return;
   }
-  panel.innerHTML=`<div class="discussion-card">${error?`<p role="alert" class="discussion-error">${esc(error)}</p>`:''}<div class="discussion-controls"><button type="button" class="small-button" id="retry-discussion">重试</button><button type="button" id="skip-discussion" class="discussion-link">按现有需求开始</button>${cancel}</div></div>`;
+  const skip=state.lastAction==='discuss'?'<button type="button" id="skip-discussion" class="discussion-link">按现有需求开始</button>':'';
+  panel.innerHTML=`<div class="discussion-card">${error?`<p role="alert" class="discussion-error">${esc(error)}</p>`:''}<div class="discussion-controls">${reviewLink}${retryButton}${skip}${cancel}</div></div>`;
   panel.querySelector('#cancel-discussion').onclick=stopDraft;
-  panel.querySelector('#skip-discussion').onclick=()=>requestDraft(state,'generate');
-  panel.querySelector('#retry-discussion').onclick=()=>requestDraft(state,state.lastAction);
+  if(skip)panel.querySelector('#skip-discussion').onclick=()=>requestDraft(state,'generate');
+  panel.querySelector('#retry-discussion').onclick=retry;
 }
 async function requestDraft(state,action){
   if(draft!==state||state.busy)return;
@@ -250,7 +264,7 @@ async function requestDraft(state,action){
   try{
     state.images??=await state.photoInput?.selected()??[];
     if(draft!==state)return;
-    const context={...runSelection(state),prompt:state.prompt,conversation:state.conversation,discussionStart:state.discussionStart,...(state.baseDesign?{baseDesign:state.baseDesign}:{}),...(state.images.length?{images:state.images}:{}),...(state.repairCandidate?{repairCandidate:state.repairCandidate}:{})};
+    const context={...runSelection(state),prompt:state.prompt,conversation:state.conversation,discussionStart:state.discussionStart,...(state.baseDesign?{baseDesign:state.baseDesign}:{}),...(state.images.length?{images:state.images}:{}),...(state.repairCandidate&&!state.jobId?{repairCandidate:state.repairCandidate}:{})};
     let d;
     if(action==='discuss'){
       const decision=await discussDesign(context,signal);
@@ -263,7 +277,7 @@ async function requestDraft(state,action){
     }
     if(!d){
       state.lastAction='generate';
-      d=await generateDesign(state.prompt,{context,signal,iterative:caps.designJobs,resumeJobId:state.resumeJobId,versionContext:{version:state.version,previousId:state.previousId},onProgress:phase=>{if(draft===state)setDraftBusy(state,phase)}});
+      d=await generateDesign(state.prompt,{context,signal,iterative:caps.designJobs||!!state.jobId,resumeJobId:state.jobId,retry:action==='retry',versionContext:{version:state.version,previousId:state.previousId},onProgress:phase=>{if(draft===state)setDraftBusy(state,phase)}});
     }
     if(draft!==state)return;
     const next={version:state.version,conversation:state.conversation,...iterationSelection(state),...(state.images.length?{imageCount:state.images.length}:{}),...(state.previousId?{previousId:state.previousId}:{})};
@@ -271,8 +285,8 @@ async function requestDraft(state,action){
     await showProject(d,false,{prompt:state.prompt,iteration:next,...(d.generation?.cadUrl?{savedCadUrl:new URL(d.generation.cadUrl,location.origin).href}:{})},state.images);
   }catch(error){
     if(draft!==state)return;
-    if(error?.jobId){state.jobId=error.jobId;delete state.resumeJobId;}
-    if(error?.repairCandidate){state.repairCandidate=error.repairCandidate;state.question=null;}
+    attachDraftJob(state,error?.jobId);
+    if(error?.jobId||error?.repairCandidate){state.repairCandidate=error.repairCandidate;state.question=null;}
     state.stopReason=error?.actionRequired;state.busy=false;setDraftBusy(state);renderDiscussion(state,error?.message||'设计服务暂时无法连接。');
   }
 }
@@ -793,13 +807,13 @@ if(handoffToken&&/^[a-f0-9]{48}$/.test(handoffToken)){
 
 capabilitiesReady.then(()=>{
   const pending=pendingDesignJob();
-  if(!caps.designJobs||!pending||draft||freshIntake||location.search)return;
+  if(!caps.designJobs||!pending||draft||freshIntake||requestedJob||requestedShare||requestedExample||handoffToken)return;
   if(!entry.hidden){
     const input=pending.input,previous=pending.versionContext||{};
     $('#wish').value=input.prompt;
     selectedRun=runSelection(input);showRunSelection();
     $('#selected-model').textContent=generationLabel(selectedRun);
-    const state={mode:'new',prompt:input.prompt,...iterationSelection(input),resumeJobId:pending.id,conversation:input.conversation||[],discussionStart:input.discussionStart||0,
+    const state={mode:'new',prompt:input.prompt,...iterationSelection(input),jobId:pending.id,conversation:input.conversation||[],discussionStart:input.discussionStart||0,
       images:input.images||[],baseDesign:input.baseDesign||null,repairCandidate:input.repairCandidate||null,version:Number.isSafeInteger(previous.version)&&previous.version>0?previous.version:input.baseDesign?2:1,previousId:typeof previous.previousId==='string'?previous.previousId:null,
       controller:new AbortController(),panel:$('#entry-conversation')};
     draft=state;requestDraft(state,'generate');

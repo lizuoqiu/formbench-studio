@@ -9,7 +9,7 @@ const maxTurnTextCharacters=1<<20;
 const inheritedEnvironment=['HOME','USER','LOGNAME','PATH','TMPDIR','LANG','LC_ALL','CODEX_HOME'];
 
 function unavailable(reason){
-  return Object.assign(Error('本地 Codex 接力未完成：'+reason+'。已有设计进度已保存。'),{actionRequired:'local-codex-unavailable',quotaExhausted:reason==='已达 Codex 使用上限',retryable:['请求过于频繁','请求超时','指定模型暂时没有容量','连接中断'].includes(reason),reason});
+  return Object.assign(Error('本地 Codex 接力未完成：'+reason+'。已有设计进度已保存。'),{actionRequired:'local-codex-unavailable',quotaExhausted:reason==='已达 Codex 使用上限',rateLimited:reason==='请求过于频繁',retryable:['请求过于频繁','请求超时','指定模型暂时没有容量','连接中断'].includes(reason),reason});
 }
 
 async function makePrompt(body,directory){

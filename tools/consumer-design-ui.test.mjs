@@ -413,3 +413,67 @@ test('the service default and a specifically selected model use their respective
  await page.locator('#project:not([hidden])').waitFor();
  assert.deepEqual(requests.slice(2).map(r=>r.selection),Array(2).fill({provider:'local-codex'}));
 });
+
+test('retry resumes the failed design job once and preserves the interview across reload',async t=>{
+ const {context,local,id}=await runSelectionWorkbench(t);
+ const page=await context.newPage(),jobs='/api/design-jobs',job=jobs+'/'+id;
+ const prompt='在书桌上放一个安静的提醒灯',question='你想用什么方式提醒？',answer='暖色灯光';
+ const writes=[],reads=[],key='formbench.design.pending.v1';
+ const selection={provider:'auto',model:sol,effort:'max'};
+ let status='failed',retryCalls=0,release;
+ const gate=new Promise(resolve=>{release=resolve});
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname;
+  if(req.method()==='POST'&&[jobs,'/api/design',job+'/retry'].includes(path)){
+   const data=req.postDataJSON();writes.push({path,data});
+   if(path==='/api/design'){
+    if(writes.length===1)return route.fulfill({status:503,json:{error:'需求访谈暂时无法连接。'}});
+    return route.fulfill({json:data.conversation.length?{decision:'ready'}:{decision:'ask',question,options:[answer]}});
+   }
+   if(path===jobs)return route.fulfill({status:202,json:{id,status:'running',progress:{stage:'sourcing'}}});
+   retryCalls++;if(retryCalls===1){
+    return route.fulfill({status:429,json:{error:'本机尚未提供所选模型。',actionRequired:'model-unavailable'}});
+   }
+   await gate;status='complete';
+   return route.fulfill({status:202,json:{id,status:'running',provider:'local-codex',progress:{stage:'recovering'}}});
+  }
+  if(path===job&&req.method()==='GET'){
+   reads.push(status);
+   return route.fulfill({json:{id,status,...(status==='failed'?{error:'所选服务暂时无法生成。',repairCandidate:{design:fixture,issues:['上一次已保存的草稿。']}}:{design:fixture})}});
+  }
+  return route.fallback();
+ });
+ await page.goto(local+'/?new=1#provider=auto&model='+sol+'&effort=max');
+ await page.locator('#wish').fill(prompt);await page.locator('#generate').click();
+ const retry=page.getByRole('button',{name:'重试',exact:true});
+ const skip=page.getByRole('button',{name:'按现有需求开始',exact:true});
+ await skip.waitFor();await retry.click();
+ await page.getByRole('radio',{name:answer,exact:true}).check();await page.getByRole('button',{name:'提交回答'}).click();
+ await page.getByText('所选服务暂时无法生成。',{exact:true}).waitFor();
+ assert.equal(await skip.count(),0);
+ const saved=await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
+ assert.equal(saved.id,id);assert.equal(saved.input.prompt,prompt);
+ assert.deepEqual(saved.input.conversation.at(-1),{role:'user',text:answer});
+ assert.deepEqual(writes.filter(w=>w.path===jobs).map(w=>w.data),[saved.input]);
+ const before=writes.length,readBefore=reads.length;
+ await page.reload();await page.getByText('所选服务暂时无法生成。',{exact:true}).waitFor();
+ assert.deepEqual(await selectionValues(page),['auto',sol,'max']);
+ assert.equal(await page.locator('#wish').inputValue(),prompt);
+ assert.equal(writes.length,before);assert.ok(reads.length>readBefore);assert.equal(await skip.count(),0);
+ assert.equal(await page.locator('#review-draft').getAttribute('href'),'./design-review.html?job='+id);
+ await retry.click();await page.getByText('本机尚未提供所选模型。',{exact:true}).waitFor();
+ assert.equal(await skip.count(),0);assert.equal(retryCalls,1);
+ assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),saved);
+ const requested=page.waitForRequest(req=>new URL(req.url()).pathname===job+'/retry');
+ await retry.evaluate(button=>{button.click();button.click()});await requested;
+ assert.equal(await retry.count(),0);assert.equal(await page.locator('#generate').isDisabled(),true);
+ release();await page.locator('#project:not([hidden])').waitFor();
+ assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),null);
+ assert.equal(reads.at(-1),'complete');
+ assert.deepEqual(writes.map(w=>w.path),['/api/design','/api/design','/api/design',jobs,job+'/retry',job+'/retry']);
+ assert.deepEqual(writes.slice(-2).map(w=>w.data),[{},{}]);
+ await page.waitForFunction(({selection,answer})=>{
+  return JSON.parse(localStorage.getItem('formbench.consumer.guest.v1')||'[]').some(({iteration:i})=>
+   i?.policy===selection.provider&&i.model===selection.model&&i.effort===selection.effort&&i.conversation.at(-1)?.text===answer);
+ },{selection,answer});
+});

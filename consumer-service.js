@@ -148,11 +148,11 @@ export async function discussDesign(context,signal){
   }
   throw Error('没有收到有效的设计回复，请重试。');
 }
-export async function generateDesign(prompt,{onProgress,context,signal,iterative=false,resumeJobId,versionContext}={}){
+export async function generateDesign(prompt,{onProgress,context,signal,iterative=false,resumeJobId,retry=false,versionContext}={}){
   if(typeof prompt!=='string'||!prompt.trim()||prompt.length>10000)throw Error('请填写 1–10000 字的设计需求。');
   onProgress?.('request');
   const input={...(context?{...context,action:'generate'}:{}),prompt:prompt.trim()};
-  const data=iterative?await runDesignJob(input,{call,signal,onProgress,resumeJobId,versionContext}):await call('design',input,signal);
+  const data=iterative?await runDesignJob(input,{call,signal,onProgress,resumeJobId,retry,versionContext}):await call('design',input,signal);
   onProgress?.('response');
   return normalizeDesign(data.design);
 }

@@ -53,29 +53,43 @@ export function initialProvider(policy,env){
  if(policy!=='auto')return selectedProvider(policy);
  return designProviders(env)[0]?.id||'openai-api';
 }
-export function quotaRoute(policy,current,result,env,previousApiQuota=false,pin={}){
+export function quotaRoute(policy,current,result,env,previousApiFailure=false,pin={}){
  if(policy!=='auto')return null;
- if(current==='openai-api'&&result.actionRequired==='api-billing'){
-  if(!designProviders(env).some(entry=>entry.id==='local-codex'))return pin.model?
-    {stop:'api-billing',status:402,message:'API 额度已用完，当前没有可用的本机 Codex 接续所选模型。'}:null;
+ const reason=result.actionRequired;
+ if(current==='openai-api'&&(reason==='api-billing'||reason==='api-rate-limit')){
+  const rateLimited=reason==='api-rate-limit';
+  const prefix=rateLimited?'OpenAI API 已达到速率限制。':'API 额度已用完。';
+  if(!designProviders(env).some(entry=>entry.id==='local-codex')){
+   if(!rateLimited&&!pin.model)return null;
+   return {stop:reason,status:rateLimited?429:402,message:prefix+'请启用兼容的本机 Codex 后继续。'};
+  }
   try{assertModelSupported('local-codex',env,pin);}
-  catch(error){return {stop:error.actionRequired,status:error.status,message:'API 额度已用完。'+error.message+' 已保留当前进度。'};}
-  return {next:'local-codex'};
+  catch(error){return {stop:error.actionRequired,status:error.status,message:prefix+error.message};}
+  return {next:'local-codex',reason:rateLimited?'api-rate-limit':'api-quota'};
  }
- if(current==='local-codex'&&result.quotaExhausted===true)return previousApiQuota?{stop:'providers-exhausted',message:'API 和本机 Codex 的可用额度都已用完，本次任务已停止。'}:{stop:'codex-quota',message:'本机 Codex 的可用额度已用完，本次任务已停止。'};
+ if(current==='local-codex'){
+  const localQuota=result.quotaExhausted===true;
+  const localThrottle=result.rateLimited===true;
+  if(previousApiFailure&&(localQuota||localThrottle)){
+   const api=previousApiFailure==='api-rate-limit'?'OpenAI API 已达到速率限制':'API 额度已用完';
+   const local=localQuota?'本机 Codex 的可用额度也已用完':'本机 Codex 的请求也受到限速';
+   return {stop:'providers-exhausted',message:api+'，'+local+'。请待服务恢复后继续。'};
+  }
+  if(localQuota)return {stop:'codex-quota',message:'本机 Codex 的可用额度已用完，本次任务已停止。'};
+ }
  return null;
 }
 export async function routedDiscussion(request,env,{run,sink}={}){
  const {input,text:body}=await readDesignPayload(request);
  const profile=checkChoice(input,env,request.headers.get('X-Formbench-Provider'));
  const {policy}=profile;
- let provider=initialProvider(policy,env),usedApi=false;
+ let provider=initialProvider(policy,env),previousApiFailure;
  for(;;){
    const r=new Request(request.url,{method:request.method,headers:request.headers,signal:request.signal,body});
    const out=await run(r,providerEnv(provider,env,undefined,policy,profile));
    if(out.ok){sink?.('discussion.finish',{provider,statusCode:out.status});return out;}
-   const data=await out.clone().json().catch(()=>({})),route=quotaRoute(policy,provider,data,env,usedApi,profile);
-   if(route?.next){sink?.('provider.switch',{from:provider,to:route.next,reason:'api-quota'});usedApi=true;provider=route.next;continue;}
+   const data=await out.clone().json().catch(()=>({})),route=quotaRoute(policy,provider,data,env,previousApiFailure,profile);
+   if(route?.next){sink?.('provider.switch',{from:provider,to:route.next,reason:route.reason});previousApiFailure=route.reason;provider=route.next;continue;}
    sink?.('discussion.stop',{provider,statusCode:out.status,reason:route?.stop||data.actionRequired||'service-error'});
    if(route?.stop)return Response.json({error:route.message,actionRequired:route.stop,retryable:false},{status:route.status||429,headers:{'Cache-Control':'no-store'}});
    return out;

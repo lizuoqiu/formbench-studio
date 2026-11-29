@@ -28,22 +28,60 @@ export function isBillingFailure(value){
   const error=value?.error||value;
   return /insufficient_quota|billing_hard_limit_reached|credit_balance_exhausted|organization_spend_limit_exceeded|project_spend_limit_exceeded|organization_usage_limit_exceeded|no credits remaining|run out of credits|no balance left|exceeded your current quota|API 额度不足或已达用量上限/i.test(typeof error==='string'?error:String(error?.code||'')+' '+String(error?.type||'')+' '+String(error?.message||''));
 }
-function checkBillingFailure(value){if(isBillingFailure(value))throw new OpenAIBillingError();}
+const rateMessage='OpenAI API 当前已达到请求或 token 速率限制。';
+const rateCodes=new Set(['rate_limit_exceeded','rate_limit_reached','rate_limit_error','rate_limited','too_many_requests','slow_down']);
+export class OpenAIRateLimitError extends Error{
+  constructor(){super(rateMessage);this.actionRequired='api-rate-limit';this.status=429;this.retryable=false;}
+}
+// Also recognizes provider messages saved by older jobs. Only pass an error
+// envelope or stored error string here, never model output or tool content.
+export function isApiRateLimitFailure(value){
+  if(!value||isBillingFailure(value))return false;
+  if(value.actionRequired==='api-rate-limit')return true;
+  const error=value.error??value;
+  if(error.code)return rateCodes.has(error.code);
+  if(rateCodes.has(error.type))return true;
+  if(error.type&&!['error','requests','tokens'].includes(error.type))return false;
+  const text=typeof error==='string'?error:error.message;
+  return typeof text==='string'&&(text===rateMessage||
+    /^(?:OpenAI 流式任务失败[：:]\s*)?(?:rate limit (?:reached|exceeded)\b|too many requests\b)/i.test(text.trim()));
+}
+function checkUpstreamError(value,status){
+  if(isBillingFailure(value))throw new OpenAIBillingError();
+  if(status!==undefined&&status!==429)return;
+  const error=value?.error??value;
+  if(isApiRateLimitFailure(value)||(status===429&&!error?.code&&!error?.type))
+    throw new OpenAIRateLimitError();
+}
 export function requireAvailableBilling(state){
   if(state?.billingRequired||Object.values(state?.sources||{}).some(r=>[r.error,r.researchError,r.reconstructionError].some(isBillingFailure)))throw new OpenAIBillingError();
 }
 export function clearBillingFailure(state){
   delete state.billingRequired;
-  for(const record of Object.values(state.sources||{})){
+  for(const [key,record] of Object.entries(state.sources||{})){
     let research=false;
-    for(const field of ['error','researchError','reconstructionError'])if(isBillingFailure(record[field])){delete record[field];if(field!=='reconstructionError')research=true;}
-    if(research){record.attempts=0;delete record.lastResearchQuestion;}
+    for(const field of ['error','researchError','reconstructionError'])if(isBillingFailure(record[field])||isApiRateLimitFailure(record[field])){delete record[field];if(field!=='reconstructionError')research=true;}
+    if(research){
+      record.attempts=0;
+      delete record.lastResearchQuestion;
+      delete record.builtinResearchAttempted;
+      if(state.sourcingPass?.ordinaryLookups)delete state.sourcingPass.ordinaryLookups[key];
+    }
   }
 }
 export async function openAIResponse(send,url,options){
-  try{const response=await send(url,options);if(!response.ok)checkBillingFailure(await response.clone().json().catch(()=>null));return response;}
+  try{
+    const response=await send(url,options);
+    if(!response.ok){
+      const text=await response.clone().text();
+      let failure=text;
+      try{failure=JSON.parse(text);}catch{/* A 429 may have an empty body. */}
+      checkUpstreamError(failure,response.status);
+    }
+    return response;
+  }
   catch(error){
-    if(error instanceof OpenAIBillingError)throw error;
+    if(error instanceof OpenAIBillingError||error instanceof OpenAIRateLimitError)throw error;
     options.signal?.throwIfAborted();
     if(error.name==='TimeoutError'||error.name==='AbortError')throw error;
     const code=error.cause?.code||error.code||error.name;
@@ -51,14 +89,19 @@ export async function openAIResponse(send,url,options){
   }
 }
 export async function readOpenAIResponse(response,signal,onEvent){
-  if(!response.headers.get('content-type')?.includes('text/event-stream')){const result=await response.json();checkBillingFailure(result);return result;}
+  if(!response.headers.get('content-type')?.includes('text/event-stream')){
+    const result=await response.json();
+    if(result?.error||result?.status==='failed'||result?.type==='error'||result?.code&&!result?.output)checkUpstreamError(result);
+    return result;
+  }
   const reader=response.body.getReader(),decoder=new TextDecoder();let pending='',terminal;
   function event(block){
     const data=block.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n');
     if(!data||data==='[DONE]')return;
     const value=JSON.parse(data);
     onEvent?.(value);
-    checkBillingFailure(value);if(value.response)checkBillingFailure(value.response);
+    if(value.type==='error')checkUpstreamError(value);
+    if(value.type==='response.failed'||value.response?.error)checkUpstreamError(value.response||value);
     if(['response.completed','response.incomplete','response.failed'].includes(value.type))terminal=value.response;
     if(value.type==='error')throw Error('OpenAI 流式任务失败：'+String(value.message||value.error?.message||'未知错误').slice(0,500));
   }

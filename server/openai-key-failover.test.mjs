@@ -87,9 +87,15 @@ test('in-flight steps may finish, but new concurrent work skips the exhausted ke
 
 test('ordinary throttling, auth, model access and server errors do not rotate keys',async()=>{
  for(const [status,code]of [[429,'rate_limit_exceeded'],[429,'slow_down'],[401,'invalid_api_key'],[403,'permission_denied'],[404,'model_not_found'],[500,'server_error']]){
-  let calls=0;const output=await requestOpenAI(async()=>{calls++;return Response.json({error:{code}},{status});},environment(),options());
-  assert.equal(calls,1);assert.equal(output.response.status,status);assert.equal(output.result,undefined);
-  assert.equal((await output.response.json()).error.code,code);
+  let calls=0;
+  const request=requestOpenAI(async()=>{calls++;return Response.json({error:{code}},{status});},environment(),options());
+  if(status===429)await assert.rejects(request,{actionRequired:'api-rate-limit',status:429,retryable:false});
+  else{
+   const output=await request;
+   assert.equal(output.response.status,status);assert.equal(output.result,undefined);
+   assert.equal((await output.response.json()).error.code,code);
+  }
+  assert.equal(calls,1);
  }
 });
 

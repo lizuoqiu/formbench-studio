@@ -423,8 +423,12 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
   return reply({error:'设计已修正并重新评审，仍需处理。'+previousIssues.slice(0,3).join(' '),
    review:{status:'needs-revision',attempts,issues:previousIssues},...(lastCandidate?{repairCandidate:{design:lastCandidate,issues:previousIssues.slice(0,12).map(s=>s.slice(0,1500))}}:{})},502);
  }catch(error){
-  if(error.actionRequired==='local-codex-unavailable'&&error.retryable)return reply({error:error.message,reason:error.reason,retryable:true},504);
-  if(error.actionRequired==='local-codex-unavailable')return reply({error:error.message,actionRequired:error.actionRequired,quotaExhausted:error.quotaExhausted===true,retryable:false},424);
+  if(error.actionRequired==='local-codex-unavailable'){
+    const retryable=error.retryable===true;
+    return reply({error:error.message,retryable,...(error.rateLimited?{rateLimited:true}:{}),
+      ...(retryable?{reason:error.reason}:{actionRequired:error.actionRequired,quotaExhausted:error.quotaExhausted===true})},retryable?504:424);
+  }
+  if(error.actionRequired==='api-rate-limit')return reply({error:error.message,actionRequired:error.actionRequired,retryable:false},429);
   if(error.actionRequired==='api-billing'){if(workflow)workflow.state.billingRequired=true;return reply({error:error.message,actionRequired:error.actionRequired,retryable:false},402);}
   if(error.actionRequired==='independent-hardware')return reply({error:error.message,actionRequired:error.actionRequired,retryable:false},422);
   if(error instanceof DesignInputError)return reply({error:error.message},error.status);

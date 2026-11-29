@@ -21,6 +21,6 @@ The consumer page and the account service must use the same origin. A successful
 
 ### 本机自动接力与日志
 
-用 `FORMBENCH_ALLOW_LOCAL_CODEX=1 FORMBENCH_DEBUG=1 node server/local.mjs` 启动 Mac 工作台。默认先用 API；池中全部密钥确认额度耗尽后，把已保存的任务交给本机 Codex。两种方式均无额度时，任务停止；临时网络错误并不表示额度耗尽。公开网页不持有密钥，选择仅本机时不会调用 API。
+用 `FORMBENCH_ALLOW_LOCAL_CODEX=1 FORMBENCH_DEBUG=1 node server/local.mjs` 启动 Mac 工作台。自动模式优先使用 API。API 请求或 token 速率受限时直接转本机 Codex。余额不足时先尝试备用密钥，全部耗尽后转本机。两端均受限时停止并保留原任务。公开网页不持有密钥，选择仅本机时不会调用 API。
 
 开启 Debug 后终端和 `~/.formbench/debug/YYYY-MM-DD.jsonl`（UTC）同时记录每项任务的模型调用、等待、阶段、部件进度、检查与停止原因。按 `id` 筛选，`ai.wait` 只代表仍在等待；不要当作设计前进。保留约 14 天，可设置 `FORMBENCH_DEBUG_DIR`。日志不含需求原文、API 密钥、网页抓取正文或模型的私有推理。

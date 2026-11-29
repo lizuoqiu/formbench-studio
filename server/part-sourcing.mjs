@@ -214,6 +214,7 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
         const attempts=(unresearchedIncluded?0:record?.attempts||0)+1;
         if(['custom','provided'].includes(kind)||kind==='included'&&!mountedIncluded)record={model:part.model,kind,attempts,detail:part.spec};
         else try{
+          if(actionError)return;
           const previous=record;
           const fresh=await research({...part,kind,researchQuestion,researchTokenBudget:previous?.researchTokenBudget||(/零件资料查询未完成/.test(previous?.researchError||'')?32768:undefined),researchDraft:previous?.researchDraft,
             previousEvidence:previous?{sourceUrl:previous.sourceUrl,detail:previous.detail,cadError:previous.cadError,cadUrl:previous.cadUrl,
@@ -266,7 +267,7 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
           delete record.proposedIdentity;
           record.cadStatus=record.importedModel?'imported':record.cadUrl&&record.cadAuthority!=='none'?'pending':'not-found';
           if(lookups&&!researchQuestion)lookups[key]=inputs;
-        }catch(error){signal.throwIfAborted();if(error.actionRequired==='local-codex-unavailable'){actionError=error;return;}if(error.actionRequired==='api-billing')actionError=error;record=record?{...record,attempts,researchAttempted:true,researchError:error.message,lastResearchQuestion:researchQuestion}:{model:part.model,kind,attempts,researchAttempted:true,error:error.message,productStatus:kind==='included'?'included':'missing',cadStatus:'unavailable'};
+        }catch(error){signal.throwIfAborted();if(['api-rate-limit','local-codex-unavailable'].includes(error.actionRequired)){actionError??=error;return;}if(error.actionRequired==='api-billing')actionError=error;record=record?{...record,attempts,researchAttempted:true,researchError:error.message,lastResearchQuestion:researchQuestion}:{model:part.model,kind,attempts,researchAttempted:true,error:error.message,productStatus:kind==='included'?'included':'missing',cadStatus:'unavailable'};
           if(legacyFocused){
             const fields=['productUrl','productEvidence','visualUrl','sourceUrl','sourceQuote','detail','extentMm','cadUrl','cadSearch','linkProvenance','importedModel','reconstruction','reconstructionPrior','factoryInterfaces','factoryChecks'];
             record.unverifiedEvidence=Object.fromEntries(fields.filter(k=>record[k]!==undefined).map(k=>[k,record[k]]));
@@ -283,9 +284,14 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
       if(needed.length&&!focused&&!dependencies.builtinFollowup&&!record.builtinResearchAttempted&&!actionError){
         const question='核实同一订货型号承担的出厂功能 '+needed.join('、')+'。分开核对厂家、商品名、版本和订货号，查可读取的原厂说明并摘录原文。若仍无证据，提出有资料的兼容成品替代，不伪造内部接线。';
         const forward=event=>event.completed===1?undefined:onProgress({...event,partIndex:index,total:parts.length,completed});
-        const [updated]=await sourceParts([{...part,researchQuestion:question}],cache,env,send,signal,forward,plan,{...dependencies,builtinFollowup:true,parentIndex:index});
-        record=updated;
-        record.builtinResearchAttempted=true;
+        try{
+          [record]=await sourceParts([{...part,researchQuestion:question}],cache,env,send,signal,forward,plan,{...dependencies,builtinFollowup:true,parentIndex:index});
+          record.builtinResearchAttempted=true;
+        }catch(error){
+          if(!['api-billing','api-rate-limit','local-codex-unavailable'].includes(error.actionRequired))throw error;
+          actionError??=error;
+          return;
+        }
       }
       const prior=record.cadDimensionConflict;
       if(prior&&(prior.cadUrl!==record.cadUrl||prior.sourceDocument!==record.sourceUrl||[...(prior.extentMm||[])].sort().join()!==[...(record.extentMm||[])].sort().join())){

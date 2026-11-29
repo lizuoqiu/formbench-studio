@@ -6,7 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {design} from './design.mjs';
 import {reviewDraftBrowser} from './draft-browser.mjs';
 import {answerBeforeStarting,pendingDesignQuestion,readDesignPayload,readDesignRequest} from './design-conversation.mjs';
-import {clearBillingFailure} from './openai-response.mjs';
+import {clearBillingFailure,isApiRateLimitFailure} from './openai-response.mjs';
 import {resetOpenAIKeyPool} from './openai-keys.mjs';
 import {bindJobForgeTools} from './forge-workflow-tools.mjs';
 
@@ -16,6 +16,8 @@ import {debugSink} from './debug-log.mjs';
 import {observeRun} from './run-events.mjs';
 const active=new Map();
 const queued=new Map();
+const retrying=new Map();
+const retryConflict=()=>response({error:'任务正在按已接受的参数运行。本次修改未应用，请在任务暂停后重新提交。'},409);
 const root=env=>env.FORMBENCH_JOB_DIR||join(homedir(),'.formbench','design-jobs');
 const file=(env,id,name='job.json')=>join(root(env),id,name);
 const response=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -51,6 +53,32 @@ function publicJob(job){
     ...(job.state.issueLedger?{issueLedger:job.state.issueLedger}:{}),
     ...(job.status==='complete'?{...job.result,prompt:job.input.prompt}:{}),...(job.status==='paused'?{error:job.result?.error||job.progress?.message,...(job.result?.actionRequired?{actionRequired:job.result.actionRequired}:{})}:{}),...(['needs-revision','failed','cancelled'].includes(job.status)?{error:job.result?.error||'任务已停止。',repairCandidate,...(job.result?.actionRequired?{actionRequired:job.result.actionRequired}:{})}:{}),
     ...(job.state.candidate?{parts:job.state.candidate.parts.map(({name,model,sourcing})=>({name,model,sourcing}))}:{})};
+}
+function previousApiFailure(job){
+  const handoff=job.state.providerHistory?.findLast(entry=>entry.from==='openai-api'&&entry.to==='local-codex');
+  return handoff?.reason||(job.state.apiQuotaExhausted?'api-quota':null);
+}
+function switchProvider(job,route,sink){
+  const event={from:job.provider,to:route.next,reason:route.reason};
+  sink?.('provider.switch',event);
+  (job.state.providerHistory??=[]).push({...event,at:new Date().toISOString()});
+  if(route.reason==='api-quota')job.state.apiQuotaExhausted=true;
+  job.provider=route.next;
+  clearBillingFailure(job.state);
+  job.state.serviceRetries=0;
+  job.progress={stage:'switching',message:'正在接续已保存的工作'};
+}
+function failedApiRateLimit(job){
+  if(job.status!=='failed'||job.policy!=='auto'||job.provider!=='openai-api')return false;
+  const result=job.result;
+  if(result?.actionRequired==='api-rate-limit')return true;
+  // If the fallback originally lost model support, try it again once explicitly requested.
+  if(result?.actionRequired==='model-unavailable'){
+    const last=job.state.serviceFailures?.at(-1);
+    return last?.provider==='openai-api'&&last.actionRequired==='api-rate-limit';
+  }
+  // Older streaming errors were stored as 502 text without a machine reason.
+  return !!result&&!result.actionRequired&&isApiRateLimitFailure(result.error);
 }
 function start(job,env,run=design){
   if(active.has(job.id))return;
@@ -98,16 +126,14 @@ function start(job,env,run=design){
       shouldPause:attempt=>pauseRequested(env,job.id,attempt)});
   }).then(async out=>{
     job.result=await out.json();
-    if(!out.ok){job.state.serviceFailures??=[];job.state.serviceFailures.push({at:new Date().toISOString(),stage:job.progress?.stage,partIndex:job.progress?.partIndex,completed:job.progress?.completed,provider:job.provider,retryable:job.result.retryable,status:out.status,error:job.result.error});}
-    const route=!controller.signal.aborted&&!out.ok&&quotaRoute(job.policy,job.provider,job.result,env,job.state.apiQuotaExhausted,job);
+    if(!out.ok){job.state.serviceFailures??=[];job.state.serviceFailures.push({at:new Date().toISOString(),stage:job.progress?.stage,partIndex:job.progress?.partIndex,completed:job.progress?.completed,provider:job.provider,retryable:job.result.retryable,status:out.status,...(job.result.actionRequired?{actionRequired:job.result.actionRequired}:{}),error:job.result.error});}
+    const route=!controller.signal.aborted&&!out.ok&&quotaRoute(job.policy,job.provider,job.result,env,previousApiFailure(job),job);
     if(route?.next){
-      sink?.('provider.switch',{from:job.provider,to:route.next,reason:'api-quota'});
-      job.state.apiQuotaExhausted=true;job.state.providerHistory??=[];job.state.providerHistory.push({from:job.provider,to:route.next,reason:'api-quota',at:new Date().toISOString()});
-      job.provider=route.next;clearBillingFailure(job.state);job.state.serviceRetries=0;
-      job.result={continue:true};job.progress={stage:'switching',message:'正在接续已保存的工作'};job.status='running';continueRun=true;return;
+      switchProvider(job,route,sink);
+      job.result={continue:true};job.status='running';continueRun=true;return;
     }
     if(route?.stop){job.result={error:route.message,actionRequired:route.stop,retryable:false};job.status='failed';return;}
-    const transient=!out.ok&&(job.result.retryable??[429,500,502,503,504].includes(out.status));
+    const transient=!out.ok&&job.result.actionRequired!=='api-rate-limit'&&(job.result.retryable??[429,500,502,503,504].includes(out.status));
     if(before!==checkpoint(job))job.state.serviceRetries=0;
     continueRun=!controller.signal.aborted&&!job.result.paused&&(job.result.continue===true||(transient&&(job.state.serviceRetries||0)<3));
     if(job.result.continue){job.state.serviceRetries=0;}
@@ -143,6 +169,28 @@ export async function designJobs(request,env,{run=design}={}){
   const match=/^\/api\/design-jobs\/([a-f0-9-]{36})(?:\/(cancel|retry|preview|cad\.json))?$/.exec(path);
   if(!match)return response({error:'设计任务不存在。'},404);
   const [,id,action]=match;
+  if(action!=='retry'||request.method!=='POST')return existingJob(request,env,run,id,action);
+  let raw;
+  try{const body=await request.text();raw=body?JSON.parse(body):{};}catch{return response({error:'续修请求需要有效的 JSON。'},400);}
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return response({error:'续修参数无效。'},400);
+  const options={};
+  if(raw.instruction!==undefined){
+    if(typeof raw.instruction!=='string'||!raw.instruction.trim())return response({error:'请填写修改意见。'},400);
+    options.instruction=raw.instruction.trim();
+  }
+  if(raw.pauseAfterAttempt!==undefined)options.pauseAfterAttempt=raw.pauseAfterAttempt;
+  // Reserve the write before loading the checkpoint. An empty retry can also
+  // observe the accepted request; different revision parameters must be handled explicitly.
+  const pending=retrying.get(id);
+  if(pending){
+    if(Object.keys(options).length&&!isDeepStrictEqual(options,pending.options))return retryConflict();
+    return (await pending.result).clone();
+  }
+  const result=existingJob(request,env,run,id,action,options).finally(()=>retrying.delete(id));
+  retrying.set(id,{options,result});
+  return (await result).clone();
+}
+async function existingJob(request,env,run,id,action,options){
   let job;
   try{job=active.get(id)?.job||JSON.parse(await readFile(file(env,id),'utf8'));}
   catch(error){return response({error:'设计任务无法读取。'},error.code==='ENOENT'?404:500);}
@@ -166,15 +214,17 @@ export async function designJobs(request,env,{run=design}={}){
     return response(publicJob(job));
   }
   if(action==='retry'&&request.method==='POST'){
-    if(active.has(id))return response(publicJob(job),202);
-    let options;
-    try{const text=await request.text();options=text?JSON.parse(text):{};}catch{return response({error:'续修请求需要有效的 JSON。'},400);}
-    if(!options||typeof options!=='object'||Array.isArray(options))return response({error:'续修参数无效。'},400);
+    if(active.has(id)||queued.has(id)){
+      const accepted=job.state.retries?.at(-1)?.options;
+      if(Object.keys(options).length&&!isDeepStrictEqual(options,accepted))return retryConflict();
+      return response(publicJob(job),202);
+    }
     const {instruction,pauseAfterAttempt}=options,nextAttempt=job.state.nextAttempt||1;
     if(pauseAfterAttempt!==undefined&&(!Number.isInteger(pauseAfterAttempt)||pauseAfterAttempt<nextAttempt))return response({error:'停止轮次不能早于下一轮。'},400);
+    const handoff=failedApiRateLimit(job)?quotaRoute(job.policy,job.provider,{actionRequired:'api-rate-limit'},env,false,job):null;
+    if(handoff?.stop)return response({error:handoff.message,actionRequired:handoff.stop,retryable:false},handoff.status||409);
     if(instruction!==undefined){
-      if(typeof instruction!=='string'||!instruction.trim())return response({error:'请填写修改意见。'},400);
-      const input={...job.input,conversation:[...(job.input.conversation||[]),{role:'user',text:instruction.trim()}]};
+      const input={...job.input,conversation:[...(job.input.conversation||[]),{role:'user',text:instruction}]};
       try{await readDesignRequest(new Request(request.url,{method:'POST',body:JSON.stringify(input)}));}catch(error){return response({error:error.message},error.status||400);}
       job.input=input;delete job.state.repair;delete job.state.draft;delete job.state.generationRecovery;
     }
@@ -182,11 +232,11 @@ export async function designJobs(request,env,{run=design}={}){
     else await rm(file(env,id,'control.json'),{force:true});
     if(jobProvider(job,env)!=='local-codex'&&(job.result?.actionRequired==='api-billing'||job.state.billingRequired))resetOpenAIKeyPool(env);
     if(job.state.rounds?.at(-1)?.issueDelta?.decision==='diagnose')job.state.diagnosisAcknowledgedAt=job.state.rounds.at(-1).attempt;
-    clearBillingFailure(job.state);
-    job.state.retries??=[];job.state.retries.push({at:new Date().toISOString(),status:job.status,nextAttempt:job.state.nextAttempt||1,error:job.result?.error||''});
+    job.state.retries??=[];job.state.retries.push({at:new Date().toISOString(),status:job.status,nextAttempt:job.state.nextAttempt||1,error:job.result?.error||'',...(Object.keys(options).length?{options}:{})});
     // Keep the monotonically increasing round and its failure history.
     // The loop decides when a design passes; a slice ending is not completion.
-    job.state.serviceRetries=0;
+    if(handoff?.next)switchProvider(job,handoff,debugSink(env,job.id));
+    else {clearBillingFailure(job.state);job.state.serviceRetries=0;}
     job.status='running';delete job.result;
     await atomic(file(env,id),job);start(job,env,run);return response(publicJob(job),202);
   }

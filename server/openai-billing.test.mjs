@@ -17,8 +17,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
 test('HTTP quota exhaustion and rate limits remain different failures',async()=>{
  await assert.rejects(()=>openAIResponse(async()=>Response.json({error:billing},{status:429}),'https://example.test',{}),isBilling);
- const response=await openAIResponse(async()=>Response.json({error:{code:'rate_limit_exceeded',message:'Too many requests'}},{status:429}),'https://example.test',{});
- assert.equal(response.status,429);assert.equal((await response.json()).error.code,'rate_limit_exceeded');
+ await assert.rejects(()=>openAIResponse(async()=>Response.json({error:{code:'rate_limit_exceeded',message:'Too many requests'}},{status:429}),'https://example.test',{}),
+   error=>error.status===429&&error.actionRequired==='api-rate-limit'&&!isBilling(error));
  assert.equal(isBillingFailure('model_not_found'),false);
 });
 

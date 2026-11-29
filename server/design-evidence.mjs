@@ -172,7 +172,7 @@ export async function sourceMechanicalEvidence(ctx,env,send,signal){
  }catch(error){
   // A search outage is recoverable. A user-cancelled design must end immediately.
   signal.throwIfAborted();
-  if(['api-billing','local-codex-unavailable'].includes(error.actionRequired))throw error;
+  if(['api-billing','api-rate-limit','local-codex-unavailable'].includes(error.actionRequired))throw error;
   return result([],'unavailable');
  }
 }

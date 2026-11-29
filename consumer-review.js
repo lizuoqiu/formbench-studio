@@ -6,6 +6,13 @@ const $=selector=>document.querySelector(selector),params=new URL(location.href)
 const controller=new AbortController();let dispose=null;
 addEventListener('pagehide',()=>{controller.abort();dispose?.();},{once:true});
 const decisionLabels={complete:'检查通过',continue:'继续修订',replan:'重新规划相关部件',diagnose:'已转入诊断'};
+const serviceLimits={
+  'api-billing':['服务额度不足，进度已保存','恢复额度后继续'],
+  'api-rate-limit':['API 请求受限，进度已保存','继续原任务'],
+  'codex-quota':['本机 Codex 额度已用完，进度已保存','继续原任务'],
+  'providers-exhausted':['两种运行方式均受限，进度已保存','继续原任务'],
+  'model-unavailable':['所选模型或推理档位暂不可用','继续原任务']
+};
 function history(rounds,ledger=[]){
   const container=$('#review-history'),last=rounds.at(-1);
   const records=new Map(ledger.map(issue=>[issue.id,issue]));
@@ -56,10 +63,11 @@ async function show(){
       $('#review-status').dataset.state='running';$('#review-label').textContent='正在重新连接';$('#review-progress').textContent=event.message;
       const spinner=document.createElement('span');spinner.className='review-spinner';$('#review-progress').prepend(spinner);
     }});$('#review-status').dataset.state=job.status;history(job.rounds||[],job.issueLedger);
-    const billing=job.actionRequired==='api-billing';
-    $('#review-label').textContent=billing?'服务额度不足，进度已保存':job.actionRequired==='workflow-diagnosis'?'修订已暂停，等待处理诊断结果':job.status==='paused'?'本轮检查已完成，已暂停':job.status==='running'?'设计进行中':job.status==='complete'?'数字设计检查已完成':'这版仍需修订';
-    $('#review-retry').textContent=billing?'恢复额度后继续':'继续修订';
-    $('#review-progress').textContent=billing||job.status==='paused'?job.error:job.status==='running'?job.progress?.message||'正在处理':job.status==='complete'?
+    const limit=serviceLimits[job.actionRequired];
+    const runningLabel=job.provider==='local-codex'?'本机 Codex 正在设计':'设计进行中';
+    $('#review-label').textContent=limit?.[0]||(job.actionRequired==='workflow-diagnosis'?'修订已暂停，等待处理诊断结果':job.status==='paused'?'本轮检查已完成，已暂停':job.status==='running'?runningLabel:job.status==='complete'?'数字设计检查已完成':'这版仍需修订');
+    $('#review-retry').textContent=limit?.[1]||'继续修订';
+    $('#review-progress').textContent=limit||job.status==='paused'?job.error:job.status==='running'?job.progress?.message||'正在处理':job.status==='complete'?
       '可打开项目查看零件与结构。加工配合、实际供电和负载仍需实物验证。':'这是待修订草稿，可检查结构与部件资料；尚不能作为下单或制作的定稿。';
     if(job.status==='running'){
       const spinner=document.createElement('span');spinner.className='review-spinner';$('#review-progress').prepend(spinner);
