@@ -82,12 +82,20 @@ test('targeted research refreshes a cached part without losing its known product
 
 test('initial planning can consult current sources and records returned evidence separately from the BOM',async()=>{
   let request;
+  const url='https://vendor.example/architecture',quote='Write user firmware to sample the onboard sensor.';
+  const modulePlan={projectFunction:'Read the sensor in our firmware.',coreParts:[{partIndex:0,use:'documented-module',
+    projectWork:'Read the raw observations.',sourceUrl:url,interfaceQuote:quote,userQuote:''}]};
   const result=await selectParts({prompt:'a device',history:[]},{OPENAI_MODEL:'fixture',OPENAI_API_KEY:'fixture'},async(_url,options)=>{
-    request=JSON.parse(options.body);
+    const body=JSON.parse(options.body);
+    if(body.text.format.name==='part_selection_review'){
+      assert.equal(JSON.parse(body.input).sources[0].sourceTitle,'Candidate M1');
+      return Response.json({status:'completed',model:'fixture',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({verdict:'accept',partIndices:[0],reason:'The board exposes its sensor to firmware.'})}]}]});
+    }
+    request=body;
     return Response.json({status:'completed',model:'fixture',reasoning:{effort:'max'},output:[
       {type:'web_search_call',action:{sources:[{url:'https://vendor.example/architecture'}]}},
-      {type:'message',content:[{type:'output_text',text:JSON.stringify({name:'fixture',summary:'test',requirements:['test'],motionRequirements:{minRotaryAxes:0,minLinearAxes:0,minSerialRotaryDepth:0},architecture:[{subsystem:'Sensing',rationale:'Reuse a matched board.',interfaces:'USB data and power',motion:null,members:[{model:'Candidate M1',kind:'purchase',role:'internal',placement:'mounted',deviceUse:'product-core'}]}],parts:[{name:'module',model:'Candidate M1',kind:'purchase',role:'internal',placement:'mounted'}]})}]}]});
-  },new AbortController().signal);
+      {type:'message',content:[{type:'output_text',text:JSON.stringify({name:'fixture',summary:'test',modulePlan,requirements:['test'],motionRequirements:{minRotaryAxes:0,minLinearAxes:0,minSerialRotaryDepth:0},architecture:[{subsystem:'Sensing',rationale:'Reuse a matched board.',interfaces:'USB data and power',motion:null,members:[{model:'Candidate M1',kind:'purchase',role:'internal',placement:'mounted',deviceUse:'product-core'}]}],parts:[{name:'module',model:'Candidate M1',kind:'purchase',role:'internal',placement:'mounted'}]})}]}]});
+  },new AbortController().signal,{fetchSource:async()=>({url,bytes:Buffer.from('<main><h1>Candidate M1</h1><p>'+quote+'</p></main>')})});
   assert.equal(request.tools[0].type,'web_search');assert.equal(request.tool_choice,'required');assert.equal(request.text.format.strict,true);
   const policy=await hardwarePolicyGuide('planning');
   assert.ok(request.instructions.includes(policy.text));assert.deepEqual(result.generation.policy,policy.skill);

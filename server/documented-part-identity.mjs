@@ -105,3 +105,31 @@ export function documentedPartIdentity(model,{codes=[],manufacturers=[],names=[]
  const title=titles.find(t=>hasSequence(t.tokens,selected));
  return title?{orderCode:'',manufacturer:'',productName:title.text,revision:''}:null;
 }
+
+// A seller can print the full marketing name in one field and a separately
+// selected order code in another. Both fields must refer to the same product.
+export function documentedSelectionIdentity(model,fields,selection){
+ const original=documentedPartIdentity(model,fields,selection,selection);
+ const spec=proposedOrderIdentity(selection);
+ if(!spec?.manufacturer||!spec.productName||!spec.orderCode)return original;
+ const codes=(fields.codes||[]).map(s=>String(s).normalize('NFKC').trim().toLowerCase());
+ const orderCode=spec.orderCode.normalize('NFKC').trim().toLowerCase();
+ if(!codes.includes(orderCode))return codes.length?null:original;
+ const maker=words(spec.manufacturer),name=words(spec.productName);
+ const withoutMaker=t=>same(t.slice(0,maker.length),maker)?t.slice(maker.length):t;
+ const declared=(fields.explicitManufacturers??fields.manufacturers??[]).filter(Boolean);
+ const documentedMaker=manufacturerMatch(maker,named(fields.manufacturers||[]));
+ if(declared.length&&!manufacturerMatch(maker,named(declared)))return null;
+ const namedModel=words(model);
+ const selectedCode=selectedOrderIdentity(model,spec);
+ if(!selectedCode&&!same(withoutMaker(namedModel),withoutMaker(name)))return null;
+ for(const title of named(fields.names||[])){
+  if(!documentedMaker&&same(withoutMaker(title.tokens),title.tokens))continue;
+  if(!same(withoutMaker(title.tokens),withoutMaker(name)))continue;
+  if(!printedVersion(spec.revision,[title]))continue;
+  if(selectedCode&&!original)continue;
+  return {orderCode:spec.orderCode,manufacturer:documentedMaker?.text||spec.manufacturer,
+   productName:title.text,revision:spec.revision||versionLabel(title.text)};
+ }
+ return original;
+}

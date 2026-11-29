@@ -127,6 +127,62 @@ test('direct delivery rejects an accessory around an existing terminal doing all
  assert.equal(result.status,502);assert.equal(result.result.design,undefined);
  assert.ok(result.result.review.issues.some(issue=>issue.includes(evidence)));
 });
+test('direct review requires revision for a finished product API or unsubstantiated core interface',async()=>{
+ for(const [status,evidence] of [
+  ['complete-product','所选成品出厂完成了目标，工程只转发已有的 API 结果。'],
+  ['unverified-interface','资料只说明 USB 供电，实际采用的采样命令没有依据。']
+ ]){
+  const result=await run({generate:()=>draft('box'),review:(_n,request)=>{
+   assert.match(request.instructions,/单个可编程模组/);
+   assert.match(request.instructions,/自制纯机械/);
+   assert.match(request.instructions,/外接成品电源/);
+   return {...report(),productDelivery:{status,partIndices:[0],evidence}};
+  }});
+  assert.equal(result.status,502);
+  assert.ok(result.result.review.issues.some(issue=>issue.includes(evidence)));
+ }
+});
+
+test('a prior module decision follows its exact model and source into the current BOM',async()=>{
+ const candidate=draft('ellipsoid');
+ const supply={...part,kind:'purchase',model:'DC power adapter'};
+ const module={...part,kind:'purchase',model:'Example Board R2'};
+ candidate.parts=[supply,module];
+ const sourceUrl='https://vendor.example/r2',interfaceQuote='Firmware may sample ADC2.';
+ const selectedParts=[module,supply].map(({model,kind})=>({model,kind}));
+ const core={partIndex:0,use:'documented-module',projectWork:'Sample and log ADC2 on board.',sourceUrl:sourceUrl+'#pins',interfaceQuote:'Firmware may   sample ADC2.'};
+ const source={status:'verified',partIndex:0,model:module.model,sourceUrl,interfaceQuote};
+ const selection={selectedParts,modulePlan:{projectFunction:'Log sensor readings',coreParts:[core]},
+  moduleEvidence:{sources:[source],review:{verdict:'accept'}}};
+ async function evaluate({selectionForReview=selection,design=candidate,cited=[1]}={}){
+  return evaluateDraft({ctx:{prompt:'Make an independent logger.',history:[],images:[],moduleSelection:selectionForReview},
+   candidate:design,geometry:{status:'not-applicable',issues:[],checks:[]},definitionIssues:[],previousIssues:[],
+   signal:new AbortController().signal,skill:{text:''},env,send:async(_,opt)=>{
+    const input=JSON.parse(opt.body);assert.deepEqual(JSON.parse(input.input).moduleSelection,selectionForReview);
+    return completed({...report(),productDelivery:{...fixtureProductDelivery,partIndices:cited}});
+   }});
+ }
+ const accepted=await evaluate();assert.deepEqual(accepted.issues,[]);
+ assert.deepEqual(accepted.review.productDelivery.partIndices,[1]);
+ for(const [use,kind,status] of [['complete-product','purchase','complete-product'],['custom-fabrication','custom','independent-hardware'],['user-provided','provided','unverified-interface']]){
+  const current={...module,kind},selectionForReview={...selection,selectedParts:[current,supply],
+   modulePlan:{...selection.modulePlan,coreParts:[{...core,use,userQuote:'Assumed during prior maintenance.'}]}};
+  const reviewed=await evaluate({design:{...candidate,parts:[supply,current]},selectionForReview});
+  assert.equal(reviewed.review.productDelivery.status,status);
+  assert.equal(reviewed.issues.length===0,status==='independent-hardware');
+ }
+ const unbound=await evaluate({cited:[0]});
+ assert.equal(unbound.review.productDelivery.status,'unverified-interface');
+ for(const changed of [{...module,model:'Example Board R3'},{...module,kind:'custom'},{...module,modelSourceInvalidated:true}]){
+  const stale=await evaluate({design:{...candidate,parts:[supply,changed]}});
+  assert.equal(stale.review.productDelivery.status,'unverified-interface');assert.ok(stale.issues.length);
+ }
+ for(const mismatch of [[],[{...source,status:'unverified'}],[{...source,interfaceQuote:'USB power only'}],
+  [{...source,sourceUrl:sourceUrl+'/other'}],[{...source,model:'Example Board R1'}]]){
+  const stale=await evaluate({selectionForReview:{...selection,moduleEvidence:{...selection.moduleEvidence,sources:mismatch}}});
+  assert.equal(stale.review.productDelivery.status,'unverified-interface');assert.ok(stale.issues.length);
+ }
+});
 // Reuse the wired timer board. Its encoder switch supplies the sample signal on D4;
 // the phone has one external USB command endpoint and no CAD body or sampling role.
 function phoneControlledRecorder(){
@@ -157,7 +213,7 @@ test('a USB phone command can start a dedicated logger; a prior viewer-only reje
  };
  const checked=await evaluateDraft({...argumentsForReview,send:async(_,opt)=>{
   const request=JSON.parse(opt.body),data=JSON.parse(request.input);
-  assert.deepEqual(request.text.format.schema.properties.productDelivery.properties.status.enum,['independent-hardware','personal-device-core','unidentified']);
+  assert.deepEqual(request.text.format.schema.properties.productDelivery.properties.status.enum,['independent-hardware','personal-device-core','complete-product','unverified-interface','unidentified']);
   assert.match(request.instructions,/麦克风、加速度计.*包括标定/);
   assert.equal(data.candidate.interaction.controls[0].kind,'command');
   assert.ok(data.behavior.observations.some(o=>o.event==='begin'&&o.to==='capture'));

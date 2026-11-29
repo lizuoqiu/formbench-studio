@@ -82,21 +82,24 @@ test('a documented wireless port carries observations for source review, includi
 test('planning corrects a personal-device design before sourcing and still accepts zero custom parts',async()=>{
   const personal={...supply,model:'Personal device W',kind:'provided',deviceUse:'personal-device-core'};
   const bought={...supply,model:'Dedicated indicator D',deviceUse:'product-core'};
-  const plan=members=>({name:'Quiet door indicator',summary:'Show when the door opens.',requirements:['Visible indication'],
+  const url='https://vendor.example/indicator',quote='Load application firmware to control the indicator.';
+  const modulePlan={projectFunction:'Program the door indication.',coreParts:[{partIndex:0,use:'documented-module',projectWork:'Set door event timing in firmware.',sourceUrl:url,interfaceQuote:quote,userQuote:''}]};
+  const plan=members=>({name:'Quiet door indicator',summary:'Show when the door opens.',modulePlan,requirements:['Visible indication'],
     motionRequirements:{minRotaryAxes:0,minLinearAxes:0,minSerialRotaryDepth:0},
     architecture:[{...decisions[0],members}],parts:members.map(({deviceUse,...part})=>({...part,name:part.model,qty:1}))});
   const env={OPENAI_API_KEY:'fixture',OPENAI_MODEL:'fixture'};
   function respond(values,calls){
     return async(_url,options)=>{
       const request=JSON.parse(options.body);calls.push(request);
+      if(request.text.format.name==='part_selection_review')return Response.json({status:'completed',model:'fixture',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({verdict:'accept',partIndices:[0],reason:'Board firmware handles the event.'})}]}]});
       assert.equal(request.text.format.name,'part_selection');
-      return Response.json({status:'completed',model:'fixture',output:[{type:'web_search_call',status:'completed',action:{sources:[]}},
+      return Response.json({status:'completed',model:'fixture',output:[{type:'web_search_call',status:'completed',action:{sources:[{url}]}},
         {type:'message',content:[{type:'output_text',text:JSON.stringify(values[calls.length-1])}]}]});
     };
   }
   const bad=plan([personal]),good=plan([bought,{...personal,deviceUse:'result-viewer'}]),calls=[];
-  const selected=await selectParts({prompt:'Show me whether the door has opened.',history:[]},env,respond([bad,good],calls),new AbortController().signal);
-  assert.equal(calls.length,2);
+  const selected=await selectParts({prompt:'Show me whether the door has opened.',history:[]},env,respond([bad,good],calls),new AbortController().signal,{fetchSource:async()=>({url,bytes:Buffer.from('<main><h1>Dedicated indicator D</h1><p>'+quote+'</p></main>')})});
+  assert.equal(calls.length,3);
   assert.match(calls[1].input.at(-1).content,/承担了核心功能/);
   assert.equal(selected.parts.length,2);assert.ok(selected.parts.every(p=>p.kind!=='custom'));
   const failedCalls=[],state={};

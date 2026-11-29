@@ -5,7 +5,7 @@ import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {sourceFetch} from './source-files.mjs';
-import {documentedPartIdentity} from './documented-part-identity.mjs';
+import {documentedPartIdentity,documentedSelectionIdentity} from './documented-part-identity.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const compact=x=>String(x||'').normalize('NFKC').toLowerCase().replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const attr=(tag,key)=>(tag.match(new RegExp('\\b'+key+'=["\\\']([^"\\\']*)["\\\']','i'))||[])[1]||'';
@@ -35,8 +35,33 @@ function visibleOrderCodes(html,productName){
  }
  return [...fields.values()].flatMap(values=>values.size===1?[...values]:[]);
 }
+// Supplement a short product record only with headed technical text on a
+// single-product page. Repeated mobile/desktop headings can be identical.
+export function selectionPageContent(html){
+ const clean=html.replace(/<!--[\s\S]*?-->|<(script|style|nav|aside|header|footer|form|template|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
+ const main=/<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(clean)?.[1]||clean;
+ const headings=[...main.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi)];
+ const visible=s=>s.replace(/<[^>]+>/g,' ').replace(/&nbsp;/gi,' ').replace(/\s+/g,' ').trim();
+ const h1=headings.filter(h=>h[1]==='1');
+ const names=[...new Set(h1.map(h=>visible(h[2])))];
+ const codes=new Set();
+ for(const heading of h1){
+  const tail=main.slice(heading.index+heading[0].length).split(/<h[1-6]\b|<section\b/i,1)[0];
+  for(const field of visible(tail).slice(0,480).matchAll(/\b(?:Product ID|SKU|MPN)\s*[:：#]\s*([a-z0-9][a-z0-9._/+–-]*)/gi))codes.add(field[1]);
+ }
+ const technical=[];
+ const related=/<(?:section|div|aside)\b[^>]*(?:related-products|recommended-products|product-recommendations)|<h[1-6]\b[^>]*>\s*(?:related products|recommend(?:ed|ations)|you may also|may we also suggest|类似商品|相关推荐)/i.exec(main);
+ const body=main.slice(h1[0]?.index||0,related?.index);
+ for(const [i,heading] of headings.entries()){
+  if(heading.index<(h1[0]?.index||0)||related&&heading.index>=related.index)continue;
+  if(!/^(?:(?:product|technical) )?(?:description|specifications?|details)$|^(?:功能描述|产品描述|技术参数|技术规格)$/i.test(visible(heading[2])))continue;
+  const section=main.slice(heading.index+heading[0].length,headings[i+1]?.index).split(/<\/(?:section|article|main)>|<(?:section|div)\b[^>]*(?:related-products|recommendations)/i,1)[0];
+  technical.push(section);
+ }
+ return {names,codes:[...codes],technical,body,ambiguous:new Set(names.map(compact)).size>1};
+}
 // Match the selected product, not a code found in navigation, a related-product list or a variant table.
-export function inspectProductDocument(resource={},model,{withDescription=false,orderIdentity,selection}={}){
+export function inspectProductDocument(resource={},model,{withDescription=false,orderIdentity,selection,selectionPage}={}){
  const {bytes,url}=resource;if(!bytes?.length)return {status:'unverified',reason:'empty'};
  const html=Buffer.from(bytes).toString('utf8');const sourceSha256=sha(bytes),meta=[...html.matchAll(/<meta\b[^>]*>/gi)].map(m=>m[0]);
  const tag=key=>attr(meta.find(m=>[attr(m,'property'),attr(m,'name')].includes(key))||'','content');
@@ -44,11 +69,16 @@ export function inspectProductDocument(resource={},model,{withDescription=false,
  const products=[];for(const [,data] of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){try{products.push(...productBlocks(JSON.parse(data)));}catch{}}
  const identity=p=>{
   const brand=typeof p.brand==='string'?p.brand:p.brand?.name;
-  const codes=[p.mpn,p.sku,...(!familyPage?visibleOrderCodes(html,p.name):[])].filter(x=>typeof x==='string'||Number.isInteger(x));
+  const sameHeading=!familyPage&&selectionPage&&!selectionPage.ambiguous&&selectionPage.names.length&&selectionPage.names.every(h=>compact(h)===compact(p.name));
+  const printed=sameHeading?selectionPage.codes:[];
+  if(selectionPage&&(!familyPage&&selectionPage.names.length&&!sameHeading||printed.length>1||
+    printed.length&&p.sku!=null&&!printed.some(c=>compact(c)===compact(p.sku)||compact(c)===compact(p.mpn))))return null;
+  const codes=[p.mpn,p.sku,...printed,...(!familyPage?visibleOrderCodes(html,p.name):[])].filter(x=>typeof x==='string'||Number.isInteger(x));
   // A distributor SKU can be different from the manufacturer's number. A complete model name
   // in the product's own title is also evidence; a numeric fragment on its own isn't.
   const maker=typeof p.manufacturer==='string'?p.manufacturer:p.manufacturer?.name;
-  return documentedPartIdentity(model,{codes,names:[p.name],manufacturers:[brand,maker]},orderIdentity,selection);
+  const fields={codes,names:[p.name],manufacturers:[brand,maker]};
+  return selectionPage?documentedSelectionIdentity(model,fields,selection):documentedPartIdentity(model,fields,orderIdentity,selection);
  };
  const family=/\b(?:series|choose (?:a |your )?(?:model|variant)|product family|product group)\b|选择(?:具体)?型号|产品系列/i;
  const familyPage=products.length>1||headings.some(h=>family.test(h))||/"@type"\s*:\s*"ProductGroup"/i.test(html);
@@ -61,7 +91,7 @@ export function inspectProductDocument(resource={},model,{withDescription=false,
  const matched=Boolean(sole||heading);
  return {status:matched?'matched':familyPage?'family':'unverified',reason:matched?sole?'product-identity':'product-heading':'no-single-variant',sourceSha256,url,evidence:matched?String(sole?.name||sole?.mpn||heading).slice(0,200):'',imageUrl:matched?urlAt(picture(sole?.image)||(!familyPage&&tag('og:image')),url):'',
   ...(record?{documentIdentity:record}:{}),
-  ...(withDescription?{hasProduct:products.length>0||familyPage,description:matched?[sole?.name||heading,sole?.description,(!familyPage&&tag('og:description'))].filter(v=>typeof v==='string').join(' '):''}:{})};
+  ...(withDescription?{hasProduct:products.length>0||familyPage,description:matched?[sole?.name||heading,sole?.description,(!familyPage&&tag('og:description')),...(sole&&!familyPage&&selectionPage?.names.length?selectionPage.technical:[])].filter(v=>typeof v==='string').join(' '):''}:{})};
 }
 function imageType(b){if(b.length>=24&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return'image/png';if(b.length>10&&b[0]===255&&b[1]===216&&b[2]===255)return'image/jpeg';if(b.length>16&&b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP')return'image/webp';return '';}
 async function pdfCover(bytes,signal){

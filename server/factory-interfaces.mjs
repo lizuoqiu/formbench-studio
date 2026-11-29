@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {factoryKinds} from '../part-records.js';
-import {inspectProductDocument} from './part-visual-reference.mjs';
-import {documentedPartIdentity} from './documented-part-identity.mjs';
+import {inspectProductDocument,selectionPageContent} from './part-visual-reference.mjs';
+import {documentedPartIdentity,documentedSelectionIdentity} from './documented-part-identity.mjs';
 
 const urlKey=v=>{try{const u=new URL(v);u.hash='';return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}};
 const plain=x=>String(x||'').normalize('NFKC').replace(/<[^>]*>/g,' ').replace(/&(?:nbsp|#160);/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;|&#34;/gi,'"').replace(/&apos;|&#39;/gi,"'").replace(/\s+/g,' ').trim();
@@ -87,10 +87,10 @@ function technicalSpecifications(html,headingRows=[],sharedCodes=[]){
 function pdfText(bytes,signal){
  return new Promise((resolve,reject)=>{const p=execFile('pdftotext',['-layout','-','-'],{signal,timeout:12000,maxBuffer:3*1024*1024},(err,out)=>err?reject(err):resolve(out));p.stdin.on('error',()=>{});p.stdin.end(bytes);});
 }
-async function documentFor(doc,model,proposal,selection,signal){
+async function documentFor(doc,model,proposal,selection,signal,{selectionEvidence=false}={}){
  const {bytes}=doc;if(!bytes?.length)return null;
  let body='',primary='',documentIdentity=null,specifications={},sheet;
- const makers=[],names=[];
+ const makers=[],names=[];let productPage;
  try{makers.push(...new URL(doc.url).hostname.split('.').filter(s=>s.length>2&&!['www','docs','shop','com','net','org','cdn'].includes(s)));}catch{}
  if(bytes.subarray(0,5).toString()==='%PDF-'){
   body=await pdfText(bytes,signal);
@@ -98,11 +98,14 @@ async function documentFor(doc,model,proposal,selection,signal){
   names.push(...primary.split(/\r?\n/).map(plain).filter(Boolean).slice(0,6));
  }
  else {
-  const html=bytes.toString('utf8');const p=inspectProductDocument(doc,model,{withDescription:true,orderIdentity:proposal,selection});
+  const html=bytes.toString('utf8');
+  productPage=selectionEvidence?selectionPageContent(html):undefined;
+  const p=inspectProductDocument(doc,model,{withDescription:true,orderIdentity:proposal,selection,selectionPage:productPage});
   if(p.hasProduct){if(p.status!=='matched')return null;body=p.description;documentIdentity=p.documentIdentity;}
   else{
+   if(productPage?.ambiguous||productPage?.codes.length>1)return null;
    const clean=html.replace(/<(script|style|nav|aside|footer|header)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
-   body=/<(?:main|article)\b[^>]*>([\s\S]*?)<\/(?:main|article)\s*>/i.exec(clean)?.[1]||clean;
+   body=productPage?.body??(/<(?:main|article)\b[^>]*>([\s\S]*?)<\/(?:main|article)\s*>/i.exec(clean)?.[1]||clean);
    const heading=/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(body);
    const title=/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(clean);
    if(heading)names.push(plain(heading[1]));
@@ -118,11 +121,16 @@ async function documentFor(doc,model,proposal,selection,signal){
   const codes=[...new Set([...plain(primary).matchAll(listedCode)].map(m=>m[1].replace(/[.,]+$/,'')))];
   if(codes.length>1)return null;
   const byline=/(?:manufacturer|brand|制造商|品牌)\s*[:：]\s*([^<\n.;。]{1,90}?)(?=\s+(?:SKU|MPN|Model|Product|型号|订货号)\b|[<\n.;。]|$)/gi;
-  makers.push(...[...primary.matchAll(byline)].map(m=>plain(m[1])));
+  const explicitManufacturers=[...primary.matchAll(byline)].map(m=>plain(m[1]));
+  makers.push(...explicitManufacturers);
   if(sheet&&codes.length&&!sheet.codes.includes(codes[0]))return null;
-  const printedCodes=codes.length?codes:sheet?.codes||[];
-  documentIdentity=documentedPartIdentity(model,{codes:printedCodes,names,manufacturers:makers,requireCode:printedCodes.length>0},proposal,selection);
+  const pageCodes=productPage?.codes||[];
+  if(codes.length&&pageCodes.length&&!pageCodes.includes(codes[0]))return null;
+  const printedCodes=codes.length?codes:pageCodes.length?pageCodes:sheet?.codes||[];
+  const fields={codes:printedCodes,names,manufacturers:makers,explicitManufacturers,requireCode:printedCodes.length>0};
+  documentIdentity=selectionEvidence?documentedSelectionIdentity(model,fields,selection):documentedPartIdentity(model,fields,proposal,selection);
   if(!documentIdentity)return null;
+  if(productPage?.technical.length)body=productPage.technical.join('\n');
  }
  const passages=sheet?.codes.length>1?[]:body.replace(/<\/(?:p|li|tr|h[1-6])>|<br\s*\/?>/gi,'\n').split(/\n/).flatMap(p=>plain(p).split(/(?<=[。！？!?])|(?<=\.)\s+(?=[A-Z])/u)).filter(Boolean);
  return {passages,specifications,documentIdentity,sha:createHash('sha256').update(bytes).digest('hex')};
@@ -169,3 +177,5 @@ export async function verifyFactoryInterfaces(claims,record,fetchSource,signal,o
   ...(!p.result&&p.quote?{unverifiedQuote:p.quote,observedUrl:p.url}:{})});
  return pending.flatMap(p=>p.result?[p.result]:[]);
 }
+
+export {documentFor as readPartEvidenceDocument};

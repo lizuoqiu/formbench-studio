@@ -143,6 +143,15 @@ function sourcingPass(state,attempt){
   if(state.sourcingPass?.attempt!==attempt)state.sourcingPass={attempt,ordinaryLookups:{}};
   return state.sourcingPass;
 }
+function moduleSelection(selection){
+ if(!selection?.modulePlan)return undefined;
+ const {modulePlan,moduleEvidence,parts}=selection;
+ return {modulePlan,moduleEvidence,selectedParts:parts.map(({model,kind})=>({model,kind}))};
+}
+function assemblyContract(selection){
+ const {requirements,architecture,motionRequirements}=selection;
+ return {requirements,architecture,motionRequirements,moduleSelection:moduleSelection(selection)};
+}
 export async function design(request,env,send=fetch,workflow=null){const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
  if(request.method!=='POST')return reply({error:'只支持 POST。'},405);
  if(!hasLocalCodex(env)&&(!hasOpenAIKey(env)||!env.OPENAI_MODEL))return reply({error:'设计服务尚未连接。'},503);
@@ -175,10 +184,14 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     state.selection=await selectParts(ctx,env,send,signal);
     await progress({stage:'planning',message:'零件方案已确定'});
    }
-   const parts=state.draft?.value?.parts||state.candidate?.parts||state.lastDraft?.parts||state.selection.parts;
-   const sourceAttempt=state.draft?.attempt||state.rounds?.at(-1)?.attempt||startAttempt;
-   await sourceParts(parts,state.sources,env,send,signal,progress,state.draft?.value?.cadPlan||state.lastDraft?.cadPlan,sourcingPass(state,sourceAttempt));
-   await reconstructParts(parts,state.sources,env,send,signal,progress,state.draft?.value?.cadPlan||state.lastDraft?.cadPlan);
+   // A repair reselects and sources its replacement BOM below. On restart the
+   // old candidate is still the CAD patch base, but is no longer a shopping list.
+   if(!(state.repair?.attempt===startAttempt&&state.repair.reselectModules)){
+    const parts=state.draft?.value?.parts||state.candidate?.parts||state.lastDraft?.parts||state.selection.parts;
+    const sourceAttempt=state.draft?.attempt||state.rounds?.at(-1)?.attempt||startAttempt;
+    await sourceParts(parts,state.sources,env,send,signal,progress,state.draft?.value?.cadPlan||state.lastDraft?.cadPlan,sourcingPass(state,sourceAttempt));
+    await reconstructParts(parts,state.sources,env,send,signal,progress,state.draft?.value?.cadPlan||state.lastDraft?.cadPlan);
+   }
   }
   const userMessages=[ctx.prompt,...ctx.history.filter(turn=>turn.role==='user').map(turn=>turn.text)];
   const currentTurns=ctx.baseDesign?ctx.history.slice(ctx.discussionStart).filter(turn=>turn.role==='user').map(turn=>turn.text):userMessages;
@@ -199,7 +212,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
   const designContext=()=>modelInput({...ctx,baseDesign:null});
   let originalInput=withMechanicalEvidence(designContext(),evidence);
   const currentParts=state?.draft?.value?.parts||state?.candidate?.parts||state?.lastDraft?.parts||state?.selection?.parts;
-  if(workflow)originalInput=addModelData(originalInput,{requirements:state.selection.requirements,architecture:state.selection.architecture,motionRequirements:state.selection.motionRequirements,
+  if(workflow)originalInput=addModelData(originalInput,{...assemblyContract(state.selection),
    ...(startAttempt===1&&state.selection.architectureIssues?{initialArchitectureIssues:state.selection.architectureIssues}:{}),
    selectedParts:sourcesForModel(currentParts,currentParts.map(p=>state.sources[partIdentity(p)])),
    task:'依据逐件查证结果制作装配。importedModel 已在服务器读取。可按原生 XYZ 尺寸用单个 reference box 安装整件，或按建模规则用 sourceMeshes 安装实际可分离的原厂子件；centerMm 和 rotationDeg 明确各自定位，禁止缩放。安装数量对应 BOM。无原厂可用网格的子件利用已查尺寸建立可辨认形体。所有源码和几何将实际编译，检查后继续修订。'});
@@ -214,23 +227,33 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
      applyRepairRequirements(state,state.repair);
      await progress({stage:'repair-planning',attempt,message:'修复方案已确定'});
     }
-    const repairParts=state.candidate?.parts||state.lastDraft?.parts||state.selection.parts;
-    const selected=state.repair.research.map(({partIndex,question,reviseIndependentModel})=>({...repairParts[partIndex],researchQuestion:question,reviseIndependentModel}));
-    if(selected.length&&!state.repair.researched){
-     await sourceParts(selected,state.sources,env,send,signal,progress);
-     for(const part of selected)if(part.reviseIndependentModel!==false)queueReconstructionRevision(state.sources[partIdentity(part)],part.researchQuestion);
-     await reconstructParts(selected,state.sources,env,send,signal,progress);
-     state.repair.researched=true;await progress({stage:"repair-planning",attempt,message:"缺失资料与部件模型已重新核对"});
-    }
     const repair=state.repair,localRelay=hasLocalCodex(env);
+    if(repair.reselectModules&&!repair.modulesReselected){
+     await progress({stage:'repair-planning',attempt,message:'正在重新选择能接入的硬件'});
+     const reselection={...repair.reselectModules,previousParts:state.selection.parts.map(({model,kind,purpose})=>({model,kind,purpose}))};
+     state.selection=await selectParts({...ctx,reselection},env,send,signal);
+     repair.modulesReselected=true;
+     await progress({stage:'repair-planning',attempt,message:'替换方案已核对，正在准备零件'});
+    }
+    const repairParts=repair.modulesReselected?state.selection.parts:state.candidate?.parts||state.lastDraft?.parts||state.selection.parts;
+    const selected=repair.modulesReselected?repairParts:repair.research.map(({partIndex,question,reviseIndependentModel})=>({...repairParts[partIndex],researchQuestion:question,reviseIndependentModel}));
+    if(selected.length&&!repair.researched){
+     await sourceParts(selected,state.sources,env,send,signal,progress,undefined,sourcingPass(state,attempt));
+     if(!repair.modulesReselected){
+      for(const part of selected)if(part.reviseIndependentModel!==false)queueReconstructionRevision(state.sources[partIdentity(part)],part.researchQuestion);
+     }
+     await reconstructParts(selected,state.sources,env,send,signal,progress);
+     repair.researched=true;await progress({stage:'repair-planning',attempt,message:'缺失资料与部件模型已重新核对'});
+    }
     const terminalBindings=localRelay?invalidTerminalBindings(revisionBase):[];
     const selectedParts=sourcesForModel(repairParts,repairParts.map(p=>state.sources[partIdentity(p)]));
     const modelEvidence=localRelay?assemblyEvidenceForModel({selectedParts,geometry:repair.verification?.currentGeometry,
       repair,review:state.rounds?.at(-1)?.review,draft:revisionBase,terminalBindings}):{selectedParts};
     const repairPlan=localRelay&&repair.verification?.currentGeometry?{...repair,verification:{...repair.verification,
       currentGeometry:modelEvidence.geometry,reconstructedPartsInput}}:repair;
-    input=addModelData(withMechanicalEvidence(designContext(),evidence),{requirements:state.selection.requirements,architecture:state.selection.architecture,motionRequirements:state.selection.motionRequirements,
-      selectedParts:modelEvidence.selectedParts,rejectedDraft:revisionBase,repairPlan,issues:previousIssues,
+    input=addModelData(withMechanicalEvidence(designContext(),evidence),{...assemblyContract(state.selection),
+      selectedParts:repair.modulesReselected?selectedParts:modelEvidence.selectedParts,rejectedDraft:revisionBase,repairPlan,issues:previousIssues,
+      ...(repair.modulesReselected?{replacementParts:repairParts,task:'采用已核对的新选型并移除被替换的旧件；更新受影响的接口、结构与 BOM 引用。rejectedDraft 是原版本的补丁基线，它的索引与新选型分开处理。'}:{}),
       ...(localRelay?{evidenceScope:'rejectedDraft 是完整补丁基线；selectedParts 按 partIndex 给出查证资料。保留未涉及的已有安装和模型，部分无关件只带来源及尺寸摘要。'}:{}),
       ...(terminalBindings.length?{terminalBindings}:{})});
    }
@@ -359,6 +382,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     }
    }
    delete ctx.architectureEvidence;
+   ctx.moduleSelection=moduleSelection(state?.selection);
    if(workflow&&state.selection.architecture&&Array.isArray(normalizedDraft?.parts)){
     ctx.architectureEvidence=inspectArchitecture(state.selection.architecture,physicalValid?candidate.parts:normalizedDraft.parts,
       {interaction:interactiveValid?candidate.interaction:null,cadPlan:physicalValid?candidate.cadPlan:null});
@@ -414,7 +438,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
    }
    // Replace the previous evidence snapshot. Accumulating every old BOM makes
    // later rounds longer and reintroduces superseded specifications.
-   if(workflow)originalInput=addModelData(withMechanicalEvidence(designContext(),evidence),{requirements:state.selection.requirements,architecture:state.selection.architecture,motionRequirements:state.selection.motionRequirements,updatedParts:sourcesForModel(candidate.parts,candidate.parts.map(p=>state.sources[partIdentity(p)])),
+   if(workflow)originalInput=addModelData(withMechanicalEvidence(designContext(),evidence),{...assemblyContract(state.selection),updatedParts:sourcesForModel(candidate.parts,candidate.parts.map(p=>state.sources[partIdentity(p)])),
     task:'依据已执行的下载、建模和评审进行针对性修复。优先修复具体错误，保留正确部件。相同错误再次出现时改变失败的表达或结构；不要只改说明。资料不全则更换可查型号，系统会查证。'});
    if(attempt<attempts)input=addModelData(originalInput,{task:'增量修改以下草稿，逐项解决评审发现的问题。保留已满足的目标。仅输出必要操作，使应用后的完整设计索引一致并重新接受独立评审。',
     rejectedDraft:revisionBase,issues:previousIssues,geometry,catalogGeometry});

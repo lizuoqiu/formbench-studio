@@ -54,7 +54,7 @@ export const architectureRevisionSchema = {
 };
 
 export const deviceUseInstructions = 'deviceUse 按实际分工填写：product-core 是实现要求的实体感测、执行或其他物理作用的专用实物，support 是配套。已有手机等通用终端可作为 companion-interface，负责设置、校时、输入标定参考值或发送标定命令、操作控制、查看和转发专用硬件取得的结果；旧值 result-viewer 继续有效。手机自带传感器采集本设计的物理观测（即使只触发反馈、不记录），或手机代替专用硬件实现实体作用时，记 personal-device-core 并更换来源。所有参与的个人终端都列入约定；说明测量最初由哪件硬件取得。';
-export const architectureInstructions = 'architecture 用简短的子系统约定说明核心方案。subsystem 写功能，rationale 写成品复用或必要定制的依据，interfaces 写与其他模块的供电、数据或安装接口，motion 在存在运动时写明哪一件固定、哪一件带动谁，否则填 null。每组 members 引用初始 BOM 中承担这项约定的关键件，逐字沿用 model、kind、role、placement；每个 custom 件都要列入并写明为何不能直接采购。'+deviceUseInstructions;
+export const architectureInstructions = 'architecture 用简短的子系统约定说明核心方案。subsystem 写功能，rationale 写可集成硬件模块的复用或必要定制依据，interfaces 写与其他模块的供电、数据或安装接口，motion 在存在运动时写明哪一件固定、哪一件带动谁，否则填 null。每组 members 引用初始 BOM 中承担这项约定的关键件，逐字沿用 model、kind、role、placement；每个 custom 件都要列入并写明为何不能直接采购。'+deviceUseInstructions;
 
 const isCompanion = member => ['companion-interface','result-viewer'].includes(member.deviceUse);
 const pinKey = pin => typeof pin==='string'?pin.trim().toUpperCase():'';
@@ -174,7 +174,7 @@ export function inspectArchitecture(decisions, parts, design) {
     return {...decision, members};
   });
   const contracted=new Set(decisions.flatMap(d=>d.members.map(partIdentity)));
-  for(const p of parts)if(p?.kind==='custom'&&!contracted.has(partIdentity(p)))issues.push('新增定制件 '+p.model+' 未列入架构约定；应优先使用成品或记录必要功能与定制理由。');
+  for(const p of parts)if(p?.kind==='custom'&&!contracted.has(partIdentity(p)))issues.push('新增定制件 '+p.model+' 未列入架构约定；应优先采用可集成模块或记录必要功能与定制理由。');
   return {subsystems, ...observation};
 }
 

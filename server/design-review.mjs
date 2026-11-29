@@ -1,3 +1,4 @@
+import {partIdentity} from '../part-records.js';
 import {motionRequirementsInstructions,motionRequirementsSchema,validMotionRequirements} from './design-architecture.mjs';
 import {advanceDefects,browserEvidenceForFinding,findingArraySchema,findingInstructions,machineFindings,previousReviewFindings,verifiedLinearTravel} from './design-defects.mjs';
 import {runtimeCapabilityEvidence,capabilityInstructions,capabilityPreflight} from './design-capabilities.mjs';
@@ -14,8 +15,11 @@ const object=properties=>({type:'object',properties,required:Object.keys(propert
 export const designDeliverableScope='本轮交付范围是可追踪的数字硬件设计：BOM 与来源、完整装配 CAD、必要的电气连接，以及本系统可表达的交互预览。必须把使功能成立的供电、数据链、机构和控制规则设计完整。固件/手机端的接口、状态、时序和实现要求属于设计依据；不能仅因尚无编译固件、签名 APK、刷机或实物测试记录而拒绝数字设计，也不能声称这些已经执行。未实现的软件和实物试验列入后续制作与验证，不能在摘要或完成说明中冒充已交付。对先前草稿自行增加的范围，保留用户要求的功能与设计条件，纠正超出本阶段的交付承诺；不能借此略去已知干涉、错接线、缺部件或缺少必要控制逻辑。';
 export const designObjectScope='设计范围以用户点名的产品主体为准。主体的内部驱动、控制、传动、支承、走线和外壳必须完整；不能把使用该产品所需的整个环境扩成制造任务。外置成品电源、数据线等配套可列采购和连接说明，需展示时直接按所选成品的原厂 CAD 或尺寸建模放在主体外，不为它们新增专用托盘、护盒、停车架或收纳器；用户已有手机等列 provided 与接口条件，不必建立手机实体。用户要 demo、轻量原型或能用即可时，以最少复杂度完成核心能力，优先成熟模块和简明控制，暂不增加可选手势、收纳或复杂授权操作。requirements 是 AI 推导的验收要求，必须服从用户原始目标与最新反馈；已有草稿包含某种配套或承诺不等于用户要求它。修订过时实现假设时记录原因，不降低明确的功能要求，不略去必要承载、供电、停止与限位。优先把必要功能集成在主体内，移除冗余结构时同步检查其功能和连接，不能把主体内部必要件误删为附属品。';
 export const productDesignScope=designObjectScope+'先判断整机是否仍满足用户要使用的产品，再处理局部工程问题。以实际 CAD 多视角、BOM 用途和使用过程为据，核对主体、外接附件、用户已有设备的边界、整体占地、臂展或行程、接口可达性和日常操作步骤。不能只因每个新增支架、护罩、线仓分别有理由，就接受它们累计占据主体空间或让普通用户难以使用。对这种问题在 intent/form 写出具体部件、尺寸或操作证据，并要求简化相应子系统；零件数本身不是失败判据。先比较集成、合并功能或替换失败结构的办法，再增加新的补偿机构。保留原需求和安全、承载、供电、走线所必需的功能；不能靠隐藏模型、删除必要件、减少自由度、缩短所需行程或取消检查来让外观过关。保留正确选型、资料和模型，仅增量修改受影响的子系统及其装配/控制引用。';
-const deliveryStatuses=['independent-hardware','personal-device-core','unidentified'];
-const deliveryInstructions='核实 productDelivery：沿用户所需的功能追到 BOM 中实际完成感测、动作或其他实体功能的专用硬件，列其行号和证据，填 independent-hardware。手机或手表可以设置参数、校时、输入已知标定参考值、发送标定或开始命令、操作硬件、处理和显示硬件产生的读数。区分发出标定命令的一端和实际取样的一端。任何需要手机或手表自身的麦克风、加速度计等传感器输入的环节（包括标定），或只有配件而把所需核心功能留给个人终端，填 personal-device-core。找不到哪个实物承担所需功能时填 unidentified。按用户明确要求单独核对断开手机后仍要支持哪些操作。旧评审中的 viewer-required-to-operate 曾将依赖手机操作一概记作缺陷。按本轮真实信号来源和用户要求重新核对该项。';
+const deliveryStatuses=['independent-hardware','personal-device-core','complete-product','unverified-interface','unidentified'];
+const deliveryInstructions='核实 productDelivery：沿用户所需的功能追到 BOM 中实际完成感测、动作或其他实体功能的专用硬件，列其行号和证据，填 independent-hardware。手机或手表可以设置参数、校时、输入已知标定参考值、发送标定或开始命令、操作硬件、处理和显示硬件产生的读数。区分发出标定命令的一端和实际取样的一端。任何需要手机或手表自身的麦克风、加速度计等传感器输入的环节（包括标定），或只有配件而把所需核心功能留给个人终端，填 personal-device-core。找不到哪个实物承担所需功能时填 unidentified。按用户明确要求单独核对断开手机后仍要支持哪些操作。旧评审中的 viewer-required-to-operate 曾将依赖手机操作一概记作缺陷。按本轮真实信号来源和用户要求重新核对该项。'
+ +'核对当前 BOM（包括 provided、included 和配套项）、使用步骤与实际控制链。购买或重新包装已完成用户目标的整机，即使调用其 API 读取、转显或转发成品结果，填 complete-product。单个可编程模组加本项目程序、有文档的功能部件或封装子系统、用户点名设备的实质扩展、自制纯机械机构均可合格。外接成品电源与线缆只承担配套工作时可直接采用。独立产品无须自制外壳或额外电路。'
+ +'列出当前 BOM 中真正承担项目功能的行，说明本项目具体实现什么。依赖读取、写入、控制或机械耦合时，给出支持该型号及该用途的接口依据。尺寸、CAD、商品页标题、供电或联网标识不足以证明所需的数据或控制能力。证据缺失、仅属假设或与现用型号/接口不符填 unverified-interface，写明需修订或重新查证之处。'
+ +'有 moduleSelection 时，selectedParts、modulePlan 和 moduleEvidence.sources 属于选型时的资料；按型号及用途重新对照当前 BOM、接口引用、采购/自制身份及系统是否确有集成。换序后用当前行号；换型、改用其他接口或维护时换方案须重核证据。旧选型结论不替代本轮核对。只有 userRequest 和 conversation 中用户的话能证明用户要求，装配维护假设、评语、旧方案和用户已有物件的推测不能算用户原话。未提供 moduleSelection 的轻量设计或旧档同样从最新候选独立审查；可采用 candidate.parts 相应行的 interfaceReference 原厂来源与引文，或逐项核对已有技术资料中确实说明接口的引句。按引句查明文档描述的能力能否实现本次集成，只有网页地址、品名、尺寸或自述均不够。缺少必要接口证据时要求修订。';
 export const reviewSchema=object({productDelivery:object({status:{type:'string',enum:deliveryStatuses},partIndices:indices,evidence:str}),
  requiresInteraction:{type:'boolean'},checks:{type:'array',items:object({
  area:{type:'string',enum:areas},status:{type:'string',enum:['pass','repair','not-applicable']},note:str,partIndices:indices,bodyIndices:indices
@@ -161,9 +165,45 @@ function reviewMessages(ctx,candidate,geometry,catalogGeometry,behavior,wiring,n
  const cleanParts=(candidate?.parts||[]).map(({mechanicalEvidenceReceipt,...part})=>part);
  const previous=ctx.baseDesign?{name:ctx.baseDesign.name,summary:ctx.baseDesign.summary,parts:ctx.baseDesign.parts.map(({name,model,sizeMm})=>({name,model,sizeMm})),
   previousMotions:ctx.baseDesign.cadPlan?.motions,previousJoints:ctx.baseDesign.cadPlan?.joints,previousInteraction:ctx.baseDesign.interaction}:undefined;
- const text=JSON.stringify({userRequest:ctx.prompt,runtimeCapabilities:runtimeCapabilityEvidence(candidate),conversation:ctx.history,architectureEvidence:ctx.architectureEvidence,previousMotionRequirements:ctx.previousMotionRequirements,motionEvidence:ctx.motionEvidence,previous,candidate:{...candidate,parts:cleanParts},geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,...(tracking?{priorFindings:previousReviewFindings(tracking.previous),reportedFindings:tracking.reportedFindings}:{})});
+ const text=JSON.stringify({userRequest:ctx.prompt,runtimeCapabilities:runtimeCapabilityEvidence(candidate),conversation:ctx.history,moduleSelection:ctx.moduleSelection,architectureEvidence:ctx.architectureEvidence,previousMotionRequirements:ctx.previousMotionRequirements,motionEvidence:ctx.motionEvidence,previous,candidate:{...candidate,parts:cleanParts},geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,...(tracking?{priorFindings:previousReviewFindings(tracking.previous),reportedFindings:tracking.reportedFindings}:{})});
  if(!ctx.images.length)return text;
  return [{role:'user',content:[{type:'input_text',text},...ctx.images.map(({dataUrl})=>({type:'input_image',image_url:dataUrl,detail:'high'}))]}];
+}
+// The selection's indices refer to the original shortlist. Bind them by identity to
+// this revision before allowing its accepted selection to support a delivery verdict.
+function checkedModuleDelivery(delivery,ctx,parts){
+ const selection=ctx.moduleSelection;
+ if(!selection||delivery.status!=='independent-hardware')return delivery;
+ const {modulePlan,moduleEvidence,selectedParts}=selection;
+ const unverified=(evidence,partIndices=[])=>({status:'unverified-interface',partIndices,evidence});
+ if(moduleEvidence?.review?.verdict!=='accept'||!modulePlan?.coreParts?.length||!Array.isArray(selectedParts))
+  return unverified('本轮缺少可核对的核心模块选型和接口审核记录。');
+ const currentCore=new Set();
+ for(const core of modulePlan.coreParts){
+  const selected=selectedParts[core.partIndex],model=partIdentity(selected);
+  const row=parts.findIndex(p=>model&&partIdentity(p)===model&&p.kind===selected.kind);
+  if(row<0)return unverified('当前 BOM 与选型记录中的核心件不符，请核实本版所用型号与功能接口：'+(selected?.model||'未知核心件')+'。');
+  currentCore.add(row);
+  if(core.use==='complete-product')return {status:'complete-product',partIndices:[row],evidence:'当前 BOM 的 '+parts[row].model+' 在选型记录中已是完成目标的整机，请改用可集成的部件或核实实际扩展。'};
+  if(core.use==='custom-fabrication'&&['custom','material'].includes(parts[row].kind))continue;
+  if(core.use==='user-provided'&&parts[row].kind==='provided'){
+   if(core.userQuote?.trim()&&[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)].some(t=>t?.includes(core.userQuote.trim())))continue;
+   return unverified('使用 '+parts[row].model+' 作为用户已有物件的前提缺少用户自己的陈述，请核对本轮范围。',[row]);
+  }
+  if(core.use!=='documented-module'||!['purchase','included'].includes(parts[row].kind))
+   return unverified('当前 BOM 的 '+parts[row].model+' 与选型记录所述的采购或制作方式不符。',[row]);
+  // Verification strips document fragments and normalizes whitespace in source excerpts.
+  let url;
+  try{const sourceUrl=new URL(core.sourceUrl);sourceUrl.hash='';url=sourceUrl.href;}catch{/* no matching receipt */}
+  const quote=core.interfaceQuote?.normalize('NFKC').replace(/\s+/g,' ').trim();
+  const verified=moduleEvidence.sources?.some(source=>source.status==='verified'&&source.partIndex===core.partIndex&&
+   partIdentity(source)===model&&url&&source.sourceUrl===url&&quote&&source.interfaceQuote===quote);
+  if(!verified||parts[row].modelSourceInvalidated)
+   return unverified('当前 BOM 的 '+parts[row].model+' 缺少与所选型号、接口及引用相符的有效查证记录。',[row]);
+ }
+ if(!delivery.partIndices.some(i=>currentCore.has(i)))
+  return unverified('交付判定引用的 BOM 行与已核实的核心件不符，请按本轮实际功能路径重新核对。',delivery.partIndices);
+ return delivery;
 }
 function explicitlyRequestsProgrammableControls(ctx){
  const turns=[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)];
@@ -193,6 +233,7 @@ export async function evaluateDraft({ctx,candidate,geometry,catalogGeometry,beha
  const {value,...provenance}=await structuredCall(send,env,signal,{instructions:reviewInstructions+'\n'+deliveryInstructions+(ctx.recoverMotionRequirements?'\n本轮没有预选运动约定，请独立从原需求和最新反馈恢复。'+motionRequirementsInstructions:'')+(tracking?'\n'+findingInstructions:'')+'\n'+capabilityInstructions+' 当 catalogGeometry 明确列出某个 body 时，浏览器会将该定位盒替换为随项目发布的真实目录参考网格。依据其构件及世界坐标范围检查朝向和开口，不能把该盒当成最终可见外形。目录简模不等于已验证的线头插合；缺小公差或未验证特定线头通常作为实测项，除非当前设计实有矛盾。未匹配目录且用户要求内构件时须有合理 CAD 特征。\n'+skill.text+'\n'+official.text+'\n'+designDeliverableScope+'\n'+productDesignScope+(localCodex?'\n'+cadFeatureTupleInput+'\n'+reconstructedPartsInput:''),input,
   text:format('hardware_design_review',tracking?trackedReviewSchema:ctx.recoverMotionRequirements?motionReviewSchema:reviewSchema),max_output_tokens:4500},'设计评审',{hasImages:ctx.images.length>0||visuals.length>0});
  const review=readReview(value,candidate);
+ review.productDelivery=checkedModuleDelivery(review.productDelivery,ctx,candidate?.parts||[]);
  if(ctx.recoverMotionRequirements){
   if(!validMotionRequirements(value.motionRequirements))throw new ModelStageError('运动约定评审未完成，无法核对装配的主动轴数和串联层数。');
   review.motionRequirements=value.motionRequirements;

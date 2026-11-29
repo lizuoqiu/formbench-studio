@@ -14,16 +14,16 @@ function completed(value,output=[]){
  return Response.json({status:'completed',model:'actual-model',output:[...output,{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
 }
 async function run({request={},rows=[cited],sources=[url,file],candidates=[chosen],final=raw,fail=false}={}){
- const calls=[],result=await design(new Request('https://example.test/api/design',{method:'POST',body:JSON.stringify({prompt:'给不公开的工坊做一个6V模块',...request})}),env,async(_,options)=>{
+ const calls=[],reviews=[],result=await design(new Request('https://example.test/api/design',{method:'POST',body:JSON.stringify({prompt:'给不公开的工坊做一个6V模块',...request})}),env,async(_,options)=>{
   const data=JSON.parse(options.body),review=reviewedFixture(data);
-  if(review)return review;
+  if(review){if(data.text?.format?.name==='hardware_design_review')reviews.push(JSON.parse(data.input));return review;}
   calls.push(data);
   if(data.text?.format?.name==='mechanical_shortlist')return completed({parts:candidates});
   if(data.tools)return fail?Response.json({}, {status:503}):completed({parts:rows},[{type:'web_search_call',status:'completed',action:{type:'search',sources:sources.map(url=>({url}))}}]);
   return completed(revisionFixture(data,final));
  });
  assert.equal(result.status,200);
- return {calls,design:(await result.json()).design};
+ return {calls,reviews,design:(await result.json()).design};
 }
 test('sources reach the model before CAD on initial and revised designs; public lookup gets only identifiers',async()=>{
  for(const request of [{},{baseDesign:raw,conversation:[{role:'user',text:'未发表项目仅改板子位置'}]}]){
@@ -136,4 +136,37 @@ test('new dimensions are compared again on every revision; conflicting sources n
  const revisedUrl='https://www.pololu.com/file/latest-dimensions.pdf';
  const conflicted=await run({request:{baseDesign:initial},rows:[{...cited,sourceUrl:revisedUrl,extentMm:[23,14,8],sourceQuote:'Overall dimensions: 23 × 14 × 8 mm'}],sources:[revisedUrl],final:larger});
  assert.equal(conflicted.design.parts[0].dimensionSource,'estimated');assert.match(conflicted.design.parts[0].geometryReference.detail,/不一致/);
+});
+
+test('direct design binds first-party interface excerpts to the current BOM for independent review, without inventing geometry',async()=>{
+ const chosen={manufacturer:'Adafruit',mpn:'2226',domain:'adafruit.com'};
+ const product='https://www.adafruit.com/product/2226';
+ const reference={sourceUrl:product,sourceQuote:'A single data pin controls the color of each LED.'};
+ const record={...chosen,interfaceSourceUrl:product,interfaceQuote:reference.sourceQuote};
+ const assembly={...raw,parts:[{...part,name:'灯板',model:'Adafruit 2226',spec:'无排针'}]};
+ const runFirst=async(options)=>run({rows:[record],sources:[product],candidates:[chosen],final:assembly,...options});
+ const first=await runFirst();
+ assert.equal(first.reviews.length,1);
+ assert.equal(first.reviews[0].candidate.parts[0].model,'Adafruit 2226');
+ assert.deepEqual(first.reviews[0].candidate.parts[0].interfaceReference,reference);
+ assert.equal(first.design.parts[0].geometryReference,undefined);
+ assert.equal(first.design.parts[0].dimensionSource,'estimated');
+ assert.match(first.design.parts[0].mechanicalEvidenceReceipt,/^v1\./);
+ assert.ok(!JSON.stringify(first.reviews).includes('mechanicalEvidenceReceipt'));
+ const later=await runFirst({request:{baseDesign:first.design},candidates:[]});
+ assert.deepEqual(later.reviews[0].candidate.parts[0].interfaceReference,reference);
+ for(const options of [{sources:[]},{rows:[{...record,interfaceSourceUrl:'https://other.example/spec'}]},
+  {final:{...assembly,parts:[{...assembly.parts[0],model:'Adafruit 2227'}]}}]){
+  const unsupported=await runFirst(options);
+  assert.equal(unsupported.reviews[0].candidate.parts[0].interfaceReference,undefined);
+ }
+});
+test('a core with bundled catalog geometry can still source its functional interface',async()=>{
+ const candidate={manufacturer:'Seeed Studio',mpn:'XIAO ESP32S3',domain:'seeedstudio.com',verifyInterface:true};
+ const source='https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/';
+ const quote='Read the switch state on the digital input.';
+ const {calls,reviews}=await run({candidates:[candidate],rows:[{...candidate,interfaceSourceUrl:source,interfaceQuote:quote}],
+  sources:[source],final:{...raw,parts:[{...part,name:'主控板',model:'Seeed Studio XIAO ESP32S3',spec:'无排针开发板'}]}});
+ assert.ok(calls.some(c=>c.tools));
+ assert.deepEqual(reviews[0].candidate.parts[0].interfaceReference,{sourceUrl:source,sourceQuote:quote});
 });

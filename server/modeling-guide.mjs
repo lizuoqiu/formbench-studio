@@ -28,6 +28,7 @@ const policySections={
  repair:['增量修复','方案选择'],
 };
 export const intakeGuide=(env={})=>loadProjectGuide('hardware-intake',env);
+export const closedLoopGuide=(env={})=>loadProjectGuide('closed-loop-hardware',env);
 export async function hardwarePolicyGuide(stage,env={}){
  const headings=policySections[stage];
  if(!headings)throw Error('Unknown hardware policy stage: '+stage);

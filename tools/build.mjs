@@ -16,7 +16,7 @@ await cp('assets/ui','dist/assets/ui',{recursive:true});
 await cp('assets/fflate','dist/assets/fflate',{recursive:true});
 await cp('assets/xstate-fsm','dist/assets/xstate-fsm',{recursive:true});
 await cp('assets/manifold-3d','dist/assets/manifold-3d',{recursive:true});
-for(const skill of ['hardware-intake','interaction-hardware','functional-review','hardware-design-policy','forgecad-official'])await cp('server/skills/'+skill,'dist/skills/'+skill,{recursive:true});
+for(const skill of ['hardware-intake','interaction-hardware','functional-review','hardware-design-policy','closed-loop-hardware','forgecad-official'])await cp('server/skills/'+skill,'dist/skills/'+skill,{recursive:true});
 const helperFiles=(await readdir('extension',{withFileTypes:true})).filter(f=>f.isFile()&&/^[\w-]+\.(?:html|css|js|json|png)$/.test(f.name)).map(f=>f.name).sort();
 for(const file of ['manifest.json','bridge.js','background.js','product.js','cart-readback.js','confirm.html','confirm.js'])if(!helperFiles.includes(file))throw Error('Missing browser helper file: '+file);
 const helperArchive=resolve('dist/taobao-helper.zip');

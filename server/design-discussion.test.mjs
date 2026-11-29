@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {design} from './design.mjs';
 import {readDesignRequest} from './design-conversation.mjs';
 import {designJobs} from './design-jobs.mjs';
+import {intakeGuide} from './modeling-guide.mjs';
 const env={OPENAI_MODEL:'test-model',OPENAI_API_KEY:'test'};
 const req=body=>new Request('https://unit.test/api/design',{method:'POST',body:JSON.stringify(body)});
 const sendResult=(value,check=()=>{})=>async(_url,options)=>{
@@ -70,6 +71,56 @@ test('an early ready decision can be reopened for a material everyday condition;
   assert.match(body.input[0].content,/delegated/);
  }));
  assert.deepEqual(await (await response({action:'discuss',prompt,conversation},delegated.send)).json(),readyReply);
+});
+
+test('space in a shared entryway leaves a daily-use preference open until the user answers or delegates it',async()=>{
+ const prompt='我去上班时常常忘带门禁卡，希望出门时能提醒我带卡。',outcome=stated('出门时能提醒我带卡');
+ const conversation=[
+  {role:'assistant',topic:'use',text:'你出门穿鞋的地方平时是什么样的？'},
+  {role:'user',text:'我和室友共用玄关，鞋柜上还有一块空位。'}
+ ];
+ const followup={topic:'use',question:'为了出门能带上卡，你愿意每天多做些什么？',
+  options:['照常出门，不加步骤','可以在回家时顺手把卡放回固定位置','可以在出门时停一下检查'],
+  impact:'前一种回答要求提醒能配合原有习惯，后两种允许依靠固定的收卡或检查动作。'};
+ const {text:guide}=await intakeGuide();
+ assert.match(guide,/环境事实/);
+ assert.match(guide,/安装偏好/);
+ function inspect(body,history){
+  assert.ok(body.instructions.includes(guide),'the stage receives the current intake skill');
+  const original=typeof body.input==='string'?body.input:body.input[0].content;
+  const context=JSON.parse(original);
+  assert.equal(context.prompt,prompt);
+  assert.deepEqual(context.conversation,history);
+ }
+ const ready={outcome,questions:[]};
+ const feedback='空位只说明玄关现状。尚不知道用户愿不愿意改变收卡或出门的习惯，不能从空位推定用户同意安装、佩戴或每天多做一步。';
+ const model=scriptedInterview({...author(ready),inspect:body=>inspect(body,conversation)},
+  audit('rewrite',feedback,body=>{
+   inspect(body,conversation);
+   assert.deepEqual(JSON.parse(body.input.at(-1).content).proposal.questions,[]);
+  }),{...author({outcome,questions:[followup]}),inspect:body=>{
+   inspect(body,conversation);
+   assert.equal(JSON.parse(body.input.at(-1).content).feedback,feedback);
+  }},audit('pass','',body=>{
+   inspect(body,conversation);
+   assert.deepEqual(JSON.parse(body.input.at(-1).content).proposal.questions,[followup]);
+  }));
+ const reply=await response({action:'discuss',prompt,conversation},model.send);
+ assert.equal(reply.status,200);
+ assert.deepEqual((await reply.json()).questions,[visible(followup)]);
+ assert.equal(model.seen.length,4);
+ for(const answer of [
+  {role:'user',text:'我想照常出门，也不想身上多带东西。'},
+  {role:'user',text:'这个选择由 AI 决定。',delegated:true}
+ ]){
+  const answered=[...conversation,{role:'assistant',topic:'use',text:followup.question},answer];
+  const settled=scriptedInterview({...author(ready),inspect:body=>inspect(body,answered)},
+   audit('pass','',body=>inspect(body,answered)));
+  const result=await response({action:'discuss',prompt,conversation:answered},settled.send);
+  assert.equal(result.status,200);
+  assert.deepEqual(await result.json(),readyReply);
+  assert.deepEqual(settled.seen,['hardware_clarification','hardware_clarification_review']);
+ }
 });
 
 test('questions that repeatedly fail the ordinary-user review are never displayed or treated as ready',async()=>{
