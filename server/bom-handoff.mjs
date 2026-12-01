@@ -2,6 +2,7 @@ import {partIdentity} from '../part-records.js';
 import {inspectArchitecture} from './design-architecture.mjs';
 import {containsOrderCode} from './documented-part-identity.mjs';
 import {format,structuredCall} from './design-review.mjs';
+import {selectedConnectionDelivery} from './device-connection.mjs';
 import {bindRequirements,transferCoverage} from './design-requirements.mjs';
 import {reviewPackages} from './bom-procurement.mjs';
 import {completeTransferReview} from './transfer-evidence.mjs';
@@ -109,6 +110,7 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
   if(!r?.productUrl||r.productIdentityCheck?.status!=='matched')issues.push(p.model+' 缺少对应订货配置的单品页。');
  }
  const bindings=bindRequirements(intake,{...s,selectedParts:s.parts},s);
+ const delivery=selectedConnectionDelivery(intake,s.requirementPlan);
  const checks=bindings.map(b=>{
   const context=b.disposition==='context-only',gaps=[];
   if(!context&&b.selectionCheck?.verdict!=='accept')gaps.push('缺少本项选型审核。');
@@ -119,9 +121,16 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
    return {id:t.transferId,evidenceIds:t.currentEvidenceIds,status:covered&&t.confirmation!=='insufficient'?'documented-path':'insufficient',requiredCapability:t.requiredCapability};
   });
   const awaitsFit=!context&&b.parts.some(p=>s.parts[p.partIndex]?.kind==='custom');
-  const status=gaps.length?'needs-repair':context?'context-only':b.softwareHandoff?'deferred-software':awaitsFit?'pending-cad':'selection-supported';
+  const pendingChecks=[];
+  if(!context){
+   if(awaitsFit)pendingChecks.push({stage:'cad',check:'核对本项涉及的定制件、安装位置和空间。'});
+   for(const h of delivery?.handoffs||[])if(h.requirementIds.includes(b.requirementId)&&b.routeIds.includes(h.routeId)&&h.acceptance)
+    pendingChecks.push({stage:h.responsibility==='downstream-software'?'software':'device-test',check:h.acceptance});
+   for(const r of b.routeAssessments||[])for(const check of r.userOutcome?.pendingChecks||[])pendingChecks.push({stage:'end-to-end',check});
+  }
+  const status=gaps.length?'needs-repair':context?'context-only':b.softwareHandoff?'deferred-software':awaitsFit&&!transfers.length?'pending-cad':'selection-supported';
   issues.push(...gaps.map(g=>b.requirementId+' '+g));
-  return {id:b.requirementId,requirement:b.text,criterion:b.acceptance,status,transfers,...(b.softwareHandoff?{softwareHandoff:b.softwareHandoff}:{}),gaps};
+  return {id:b.requirementId,requirement:b.text,criterion:b.acceptance,status,transfers,pendingChecks,...(b.softwareHandoff?{softwareHandoff:b.softwareHandoff}:{}),gaps};
  });
  const omitted=packages.removals.map(r=>({model:original.parts[r.partIndex].model,qty:original.parts[r.partIndex].qty,
   suppliedBy:original.parts[r.suppliedBy].model,reason:r.reason,evidence:r.evidence}));
