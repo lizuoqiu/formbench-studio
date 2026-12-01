@@ -120,11 +120,19 @@ export function bindRequirements(intake,moduleSelection,candidate,geometry={},be
    if(alternatives.length)transfer.reviewedAlternatives=alternatives;
    transfer.currentEvidenceIds=[...new Set([...availableEvidence.filter(e=>refs.some(ref=>matchesInterface(e,ref))).map(e=>e.id),...alternatives.flatMap(a=>a.evidenceIds)])];
   }
-  const softwareOnly=handoffs.some(h=>h.responsibility==='downstream-software')&&handoffs.every(h=>h.responsibility==='downstream-software')&&
+  const selectionCheck=moduleSelection?.moduleEvidence?.review?.requirementChecks?.find(item=>item.requirementId===requirement.id);
+  // Defer downstream processing only when its physical input is assigned and
+  // independently accepted elsewhere on the same route and selected hardware.
+  const supportedInputs=plans.filter(p=>p.requirementId!==requirement.id&&p.disposition==='implements'&&
+   p.partIndices.some(i=>plan?.partIndices.includes(i)&&moduleSelection.moduleEvidence?.sources?.some(s=>s.partIndex===i&&s.status==='verified'))&&
+   moduleSelection.moduleEvidence?.review?.requirementChecks?.some(c=>c.requirementId===p.requirementId&&c.verdict==='accept'));
+  const upstream=list(delivery?.handoffs).some(h=>h.responsibility==='physical-required'&&plan?.routeIds.includes(h.routeId)&&
+   supportedInputs.some(p=>p.routeIds.includes(h.routeId)&&h.requirementIds.includes(p.requirementId)));
+  const softwareOnly=upstream&&selectionCheck?.verdict==='accept'&&handoffs.some(h=>h.responsibility==='downstream-software')&&handoffs.every(h=>h.responsibility==='downstream-software')&&
    paths.every(p=>p.medium==='software')&&routeAssessments.every(r=>!r.platformRoles.transfers.length);
   const hardwareBoundary=!softwareOnly&&(paths.length||handoffs.length||routeAssessments.some(r=>r.platformRoles.transfers.length))?{paths:paths.map(({routeId,id})=>({routeId,id})),responsibilities:[...new Set(handoffs.map(h=>h.responsibility))],
    requiresTargetCheck:paths.some(p=>p.targetStatus==='unknown'||p.permissions.length>0)||handoffs.some(h=>h.responsibility==='platform-access')}:null;
-  const selectionCheck=moduleSelection?.moduleEvidence?.review?.requirementChecks?.find(item=>item.requirementId===requirement.id);
+
   return {requirementId:requirement.id,...(hardwareBoundary?{hardwareBoundary}:{}),...(softwareOnly?{softwareHandoff:handoffs.map(h=>({input:h.hardwareInput,output:h.expectedOutput,check:h.acceptance}))}:{}),...(routeAssessments.length?{routeAssessments}:{}),...(selectionCheck?{selectionCheck:{verdict:selectionCheck.verdict,reason:selectionCheck.reason}}:{}),kind:requirement.kind,text:requirement.text,sourceIds:requirement.sourceIds,acceptance:requirement.acceptance,
    disposition:plan?.disposition,routeIds:plan?.routeIds||[],implementation:plan?.implementation||'',parts,availableEvidence};
  });
@@ -202,6 +210,7 @@ export function assessRequirements(bindings,assessments){
   if(contextOnly&&assessment.designStatus==='supported')gap.push('上下文不能标成已经实现的功能。');
   if(!contextOnly&&!binding.softwareHandoff&&assessment.designStatus==='supported'&&!evidence.some(item=>item.scope!=='design-definition'))
    gap.push('缺少支持验收条件的本版 CAD、查证、模拟或网页证据，单列 BOM 无法确认。');
+  if(binding.softwareHandoff&&assessment.hardwareCheck?.status==='physical-gap')gap.push('复核发现分配给软件的输入仍有物理缺口。');
   let hardwareCheck;
   if(binding.hardwareBoundary){
    const check=assessment.hardwareCheck;

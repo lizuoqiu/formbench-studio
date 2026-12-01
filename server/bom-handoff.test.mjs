@@ -60,3 +60,17 @@ test('alternative proof is invalidated by direction, changed SKU or document rev
  assert.ok(covered());t.direction='terminal-to-board';assert.equal(covered(),false);t.direction='board-to-terminal';
  e.sources[0].documentIdentity.orderCode='A3B';assert.equal(covered(),false);e.sources[0].documentIdentity.orderCode='A3';e.sources[0].sourceSha256='hash2';assert.equal(covered(),false);
 });
+
+test('software output can be deferred when the same input already has a separately accepted hardware duty',async()=>{
+ const s=structuredClone(selection);
+ s.intake.requirements.push({...s.intake.requirements[0],id:'R2',text:'Display a category',acceptance:'Host classifies the reading'});
+ s.intake.routes[0].capabilityHandoffs=[
+  {responsibility:'physical-required',requirementIds:['R1'],hardwareInput:'field strength',expectedOutput:'raw reading'},
+  {responsibility:'downstream-software',requirementIds:['R2'],hardwareInput:'raw reading',expectedOutput:'category',acceptance:'classify a known reading'}];
+ s.requirementPlan.push({...s.requirementPlan[0],requirementId:'R2',partIndices:[0,3]});
+ s.moduleEvidence.review.requirementChecks.push({requirementId:'R2',verdict:'accept'});
+ s.moduleEvidence.sources.push({status:'verified',partIndex:0,model:parts[0].model,sourceUrl:'https://supplier.example/A3/adc',interfaceQuote:'Output is proportional to field strength'});
+ const bind=()=>bindRequirements(s.intake,{...s,selectedParts:s.parts},s)[1];
+ assert.equal(bind().softwareHandoff[0].output,'category');assert.equal(bind().hardwareBoundary,undefined);
+ s.moduleEvidence.sources=[];assert.equal(bind().softwareHandoff,undefined);assert.ok(bind().hardwareBoundary);
+});

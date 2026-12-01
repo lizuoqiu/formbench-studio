@@ -102,7 +102,8 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
  let s=reconcileSelection(original,packages);
  const transfers=await step('transfers',()=>completeTransferReview(s,intake,cache,env,send,signal));
  s={...s,moduleEvidence:{...s.moduleEvidence,sources:[...s.moduleEvidence.sources,...transfers.additional],transferProofs:transfers.proofs}};
- const issues=[...(inspectArchitecture(s.architecture,s.parts)?.issues||[]),...packages.issues];
+ const issues=[...(inspectArchitecture(s.architecture,s.parts)?.issues||[])];
+ const orderingIssues=[...packages.issues];
  for(const p of s.parts.filter(buy)){
   const r=cache[partIdentity(p)];
   if(!r?.productUrl||r.productIdentityCheck?.status!=='matched')issues.push(p.model+' 缺少对应订货配置的单品页。');
@@ -125,8 +126,8 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
  const omitted=packages.removals.map(r=>({model:original.parts[r.partIndex].model,qty:original.parts[r.partIndex].qty,
   suppliedBy:original.parts[r.suppliedBy].model,reason:r.reason,evidence:r.evidence}));
  const stock=packages.stock.filter(r=>!packages.removals.some(o=>o.partIndex===r.partIndex)).map(r=>({model:original.parts[r.partIndex].model,status:r.status,evidence:r.evidence}));
- const report={stage:'sourced-bom',cadReadiness:issues.length?'needs-repair':'ready',procurementReadiness:issues.length||stock.some(r=>r.status!=='in-stock')?'needs-confirmation':'sources-in-stock',
+ const report={stage:'sourced-bom',cadReadiness:issues.length?'needs-repair':'ready',procurementReadiness:issues.length||orderingIssues.length||stock.some(r=>r.status!=='in-stock')?'needs-confirmation':'sources-in-stock',
   cadVerification:'not-performed',terminalVerification:'not-tested',physicalVerification:'not-tested',requirements:checks,
-  issues:unique(issues),stock,omitted,checkedAt:new Date().toISOString()};
+  issues:unique(issues),orderingIssues,stock,omitted,checkedAt:new Date().toISOString()};
  return {selection:{...s,architectureIssues:inspectArchitecture(s.architecture,s.parts).issues},report};
 }
