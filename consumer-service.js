@@ -233,11 +233,30 @@ export async function findProducts(part){
   const spec=terms||text(part?.spec,800),query=terms||[name,spec].filter(Boolean).join(' ');
   const fallback={candidates:[],searchUrl:searchLink(query)};
   if(!name)return {...fallback,reason:'请先选择零件。'};
-  const [curated,data]=await Promise.all([curatedFor(part),isPages()?null:call('catalog',{name,spec}).catch(e=>({reason:e.message}))]);
-  const unique=new Map(curated.map(i=>[i.url,i]));
-  for(const raw of Array.isArray(data?.candidates)?data.candidates:[]){const candidate=detail(raw);if(candidate&&!unique.has(candidate.url))unique.set(candidate.url,candidate);}
-  const candidates=[...unique.values()].slice(0,12);
-  return {...fallback,candidates,...(!candidates.length?{reason:text(data?.reason)||'请按零件型号和规格在淘宝搜索。'}:{})};
+  // Static examples retain their published references. Live workspaces always query the current catalog.
+  if(isPages())return {...fallback,candidates:await curatedFor(part),reason:'这里展示示例资料。实时淘宝查询在本机工作台运行。'};
+  const data=await call('catalog',{name,spec,...(terms?{query:terms}:{})}).catch(e=>({reason:e.message}));
+  const unique=new Map(),offers=[];
+  for(const raw of Array.isArray(data?.candidates)?data.candidates:[]){
+    // Affiliate redirect links can be opened by the user. They have no cart SKU of their own.
+    try{const u=new URL(raw.offerUrl);if(u.protocol==='https:'&&u.hostname==='s.click.taobao.com'&&!u.port&&!u.username&&!u.password)offers.push({url:u.href,title:text(raw.title,250)});}catch{}
+    const base=detail(raw);if(!base)continue;
+    if(data.channel==='taobao'&&new URL(base.url).hostname!=='item.taobao.com')continue;
+    if(data.channel!=='taobao'){unique.set(base.url,base);continue;}
+    let usable=0;
+    for(const v of (Array.isArray(raw.variants)?raw.variants:[])){
+      if(v.stock==='out-of-stock'||v.quantity!=null&&Number(v.quantity)<(part.qty||1)||!id(v.skuId)||!Array.isArray(v.options)||!v.options.length)continue;
+      const u=new URL(base.url);u.searchParams.set('skuId',v.skuId);
+      const candidate=detail({url:u.href,skuId:v.skuId,options:v.options,title:base.title,listingTitle:base.title,titleSource:'page',sku:v.options.join(' · ')});
+      if(candidate?.options){unique.set(candidate.url,{...candidate,explicitPick:true});usable++;}
+    }
+    if(!usable){
+      const u=new URL(base.url);u.searchParams.delete('skuId');
+      unique.set(u.href,{url:u.href,title:base.title,requiresSelection:true,selectionNote:raw.variantStatus==='listed'?'已列规格的库存或数量不足':'规格待核对'});
+    }
+  }
+  const candidates=[...unique.values()];
+  return {...fallback,candidates,offers,status:data.status,reason:text(data.reason)||(!candidates.length?'请按零件型号和规格在淘宝搜索。':'')};
 }
 let pendingPick=false;
 export async function pickProduct(part,currentUrl){

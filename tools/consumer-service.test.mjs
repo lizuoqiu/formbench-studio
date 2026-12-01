@@ -56,7 +56,7 @@ test('hardware references supply search terms without selecting a store SKU',asy
   });
   const result=await findProducts({...part,hardwareReference:{searchTerms:terms,items:[{name:terms,url:'https://supplier.example/reference'}]}});
   assert.equal(new URL(result.searchUrl).searchParams.get('q'),terms);
-  assert.deepEqual(requests,[{name:part.name,spec:terms}]);
+  assert.deepEqual(requests,[{name:part.name,spec:terms,query:terms}]);
   assert.deepEqual(result.candidates,[]);
 });
 test('deployment-relative API, listing canonicalisation and source SKU preservation',async t=>{

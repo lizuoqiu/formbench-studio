@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {partIdentity} from '../part-records.js';
 import {documentPassages} from './document-reading-passages.mjs';
 import {readTechnicalDocument} from './technical-document.mjs';
@@ -21,6 +22,12 @@ export async function packagingPage(doc,model,identity,signal){
 
 async function getPage(part,record,env,send,signal,fetchSource){
  if(!record?.productUrl||record.productIdentityCheck?.status!=='matched')return null;
+ if(record.procurement){
+  const offer=record.procurement.offer;
+  if(!offer||offer.url!==record.productUrl)return null;
+  const passages=['淘宝商品标题 '+offer.title,'本次选定的规格 '+offer.options.join(' · ')];
+  return {url:offer.url,productUrl:offer.url,partial:true,passages,sha256:createHash('sha256').update(JSON.stringify(passages)).digest('hex')};
+ }
  const check=record.productIdentityCheck,identity=check.documentIdentity||record.selectedIdentity;
  if(record.packagingPage&&record.packagingPage.sha256===check.sourceSha256&&record.packagingPage.productUrl===record.productUrl)return record.packagingPage;
  let doc;
@@ -62,7 +69,12 @@ export async function reviewPackages(selection,cache,env,send,signal,{fetchSourc
     return [...new Set(refs)].map(n=>({url:page.productUrl,sha256:page.sha256,quote:page.passages[n]}));
    };
    const statusEvidence=cite(r.stockRefs);
-   stock.push({partIndex:i,status:statusEvidence.length?r.availability:'unknown',evidence:statusEvidence});
+   const receipt=cache[partIdentity(inventory[i])]?.procurement;
+   if(receipt){
+    const offer=receipt.offer,qty=offer?.quantity;
+    const status=qty==null?'unknown':BigInt(qty)>=BigInt(inventory[i].qty||1)?'in-stock':'out-of-stock';
+    stock.push({partIndex:i,status,evidence:qty==null?[]:[{url:offer.url,quote:'SKU '+offer.skuId+' · 库存 '+qty,checkedAt:receipt.checkedAt}]});
+   }else stock.push({partIndex:i,status:statusEvidence.length?r.availability:'unknown',evidence:statusEvidence});
    for(const c of r.covers){
     const other=inventory[c.otherPartIndex],evidence=cite(c.refs);
     if(!other||other.i===i||!bought(other)||!Number.isSafeInteger(c.unitsPerPackage)||c.unitsPerPackage<1||

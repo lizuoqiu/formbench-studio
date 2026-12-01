@@ -162,7 +162,7 @@ export function normalizeDesign(raw,...args){
 // share its lookup results, including completed searches with unverified links.
 function sourcingPass(state,attempt){
   if(state.sourcingPass?.attempt!==attempt)state.sourcingPass={attempt,ordinaryLookups:{}};
-  return state.sourcingPass;
+  return {...state.sourcingPass,market:'taobao'};
 }
 function moduleSelection(selection,intake){
  if(!selection?.modulePlan)return undefined;

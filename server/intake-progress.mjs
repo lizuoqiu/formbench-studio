@@ -81,7 +81,9 @@ async function complete(request,env,store,key,controller,run){
  const snapshot={text:await out.text(),headers:Array.from(out.headers),status:out.status};
  if(out.ok){
   const answer=JSON.parse(snapshot.text);
-  if(['ask','ready','unresolved'].includes(answer.decision)){
+  const market=answer.intake?.componentResearch?.supplyComparison;
+  const pendingCatalog=answer.decision==='unresolved'&&market?.channel==='taobao'&&['setup-required','permission-required','configuration-error','temporarily-unavailable','details-withheld'].includes(market.status);
+  if(!pendingCatalog&&['ask','ready','unresolved'].includes(answer.decision)){
    await store.update(key,doc=>{controller.signal.throwIfAborted();return {...doc,result:snapshot};});
   }
  }

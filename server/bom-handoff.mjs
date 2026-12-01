@@ -97,6 +97,10 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
   if(saved[name]===undefined){saved[name]=await run();await options.onCheckpoint?.(name);}
   return saved[name];
  }
+ if(selection.parts.filter(buy).some(p=>cache[partIdentity(p)]?.procurement)){
+  const receipts=JSON.stringify(selection.parts.filter(buy).map(p=>{const r=cache[partIdentity(p)]?.procurement;return [p.model,p.qty,r?.checkedAt,r?.status,r?.offer?.url,r?.offer?.quantity];}));
+  if(saved.taobaoReceipts!==receipts){delete saved.packages;delete saved.transfers;saved.taobaoReceipts=receipts;}
+ }
  const architecture=await step('architecture',()=>bindLegacyMembers(selection,cache,env,send,signal,options.assessMembers));
  const original={...selection,architecture};
  const packages=await step('packages',()=>reviewPackages(original,cache,env,send,signal,options));
@@ -107,7 +111,10 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
  const orderingIssues=[...packages.issues];
  for(const p of s.parts.filter(buy)){
   const r=cache[partIdentity(p)];
-  if(!r?.productUrl||r.productIdentityCheck?.status!=='matched')issues.push(p.model+' 缺少对应订货配置的单品页。');
+  if(r?.procurement){
+   if(r.procurement.status!=='matched')orderingIssues.push(p.model+'：'+r.procurement.reason);
+   if(!r.sourceUrl&&!r.importedModel&&!r.reconstruction&&!s.moduleEvidence.sources.some(x=>x.partIndex===s.parts.indexOf(p)))issues.push(p.model+' 缺少可用于设计的型号资料。');
+  }else if(!r?.productUrl||r.productIdentityCheck?.status!=='matched')issues.push(p.model+' 缺少对应订货配置的单品页。');
  }
  const bindings=bindRequirements(intake,{...s,selectedParts:s.parts},s);
  const delivery=selectedConnectionDelivery(intake,s.requirementPlan);

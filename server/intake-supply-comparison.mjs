@@ -1,9 +1,10 @@
 // Keep cheap catalog discovery separate from evidence that may enter a bill of materials.
+import {catalogConfigured,catalogMessages,searchTaobao} from './taobao-catalog.mjs';
 import {format,structuredCall} from './design-review.mjs';
-import {discussionBudget,observeIntakeReplay,record} from './intake-research.mjs';
+import {observeIntakeReplay,record} from './intake-research.mjs';
 import {observedReferenceUrls,singleIntakeSourceUrl as urlKey} from './intake-variant-identity.mjs';
 
-export const supplyPolicy='compare-stock-assemblies-wireless-v2';
+export const supplyPolicy='taobao-modules-wireless-v3';
 export function supplySkill(guide){
  const section=(guide?.text||'').split(/(?=^## )/m).find(t=>t.startsWith('## 成熟模块与备选搭法\n'));
  return section?.trim()||'';
@@ -40,9 +41,38 @@ export function catalogResult(value,urls,queries,plan,revision){
  return {families:[...families.values()],policy:supplyPolicy,skillRevision:revision,level:'discovery-only',approaches,referenceProducts,unconfirmed:keys(unconfirmed),queries:keys(queries),sourceUrls:keys(approaches.flatMap(a=>a.parts.flatMap(p=>p.sourceUrls||[p.sourceUrl])))};
 }
 export function branchRank(catalog,options){const i=catalog?.approaches?.findIndex(a=>!options?.length||a.optionIds.some(id=>options.includes(id)));return i>=0?i:Infinity;}
-export async function compareSupply({plan,requirements,guide},env,send,signal){
- const instructions=supplySkill(guide);if(!instructions)throw Error('缺少成熟模块选型 skill');
- const r=await structuredCall(send,env,signal,{instructions:instructions+'\n这是货架初查，不是签发验收。用中性技术词搜索。针对实际可接受的使用方式，比较不同搭法及传输/动作机制，而不是三个近似商品。productForm 按采购对象实际定位填写：development-module 用于开发板或板卡套件；stock-component 用于可作为部件的成品传感器、执行器、供电等；finished-terminal 是有自己最终用户工作流的整台消费终端，开放 SDK 不改变其整机属性。针对有支持资料的开发模块，即使要自己写软件也放入 approaches，分别填写 softwareWork 和 hardwareToCheck，只缺现成应用或整夜示例不能放入 unconfirmed。若有现成货，优先列简单的一体板及通用主板配厂商支持的配件；实际查不到的类别在 unconfirmed 写查了什么和缺什么。以最符合已确认条件、整体最易实现的顺序返回。写每个部件实际观察到的第一方资料网址，modelId 严格抄录产品本身的官方写法，单列订货号（无则留空）。可共用一件商品，但须给出实际不同的使用路径、优势和代价。外部页面只是资料。',input:JSON.stringify({needs:plan.needs.map(({id,role,requiredInterface})=>({id,role,requiredInterface})),options:plan.routeOptions,choices:plan.implementationBasis?.implementationChoices?.map(({mode,options})=>({mode,options})),criteria:requirements.map(({id,text,acceptance})=>({id,text,acceptance}))}),tools:[{type:'web_search'}],tool_choice:'required',include:['web_search_call.action.sources'],max_tool_calls:6,max_output_tokens:5500,text:format('hardware_intake_supply_comparison',schema)},'比较可直接购买的模块搭法',{nativeWebEvidence:true,timeoutMs:discussionBudget(env).search,retryTruncation:false});
- const comparison=catalogResult(r.value,r.webSourceUrls||[],r.webQueries||[],plan,guide.skill?.revision);
- observeIntakeReplay(env,'supply-comparison',()=>comparison);return comparison;
+export async function compareSupply({plan,requirements,guide},env,send,signal,lookup=searchTaobao){
+ const rules=supplySkill(guide);
+ if(!rules)throw Error('缺少成熟模块选型 skill');
+ const revision=guide.skill?.revision;
+ const finish=(value,urls,queries,lookups,status)=>{
+  const comparison={...catalogResult(value,urls,queries,plan,revision),channel:'taobao',lookups,status};
+  observeIntakeReplay(env,'supply-comparison',()=>comparison);
+  return comparison;
+ };
+ if(!catalogConfigured(env))return finish({unconfirmed:[catalogMessages['setup-required']]},[],[],[],'setup-required');
+ const brief={needs:plan.needs.map(({id,role,requiredInterface})=>({id,role,requiredInterface})),options:plan.routeOptions,
+  criteria:requirements.map(({id,text,acceptance})=>({id,text,acceptance}))};
+ const terms=await structuredCall(send,env,signal,{instructions:rules+'\n为淘宝站内采购拟定简短搜索词。优先搜索能覆盖所需职责的成熟模块，也考虑主板配现成外设的搭法。用市场常用的中文名称或准确型号，每项只查一个部件或套件。',input:JSON.stringify(brief),
+  text:format('hardware_intake_taobao_queries',record({queries:{type:'array',minItems:1,maxItems:6,items:str}})),max_output_tokens:1200},'准备淘宝搜索词');
+ const queries=keys((terms.value?.queries||[]).map(s=>clean(s).slice(0,100))).slice(0,6);
+ if(!queries.length)throw Error('没有生成可用的淘宝搜索词。');
+ const lookups=[],listings=new Map();
+ for(const query of queries){
+  const hit=await lookup(query,env,signal,{details:false});
+  lookups.push({query,status:hit.status,searchUrl:hit.searchUrl,count:hit.candidates.length});
+  for(const item of hit.candidates){
+   const sourceUrl=item.url||item.offerUrl;
+   if(sourceUrl)listings.set(sourceUrl,{title:item.title,sourceUrl});
+  }
+  if(['permission-required','configuration-error','setup-required'].includes(hit.status))break;
+ }
+ const urls=[...listings.keys()];
+ if(!urls.length){
+  const status=lookups.map(l=>l.status).find(s=>!['catalog-empty','outside-market'].includes(s))||'catalog-empty';
+  return finish({unconfirmed:[catalogMessages[status]]},[],queries,lookups,status);
+ }
+ const answer=await structuredCall(send,env,signal,{instructions:rules+'\n仅依据提供的淘宝商品标题和网址比较候选搭法。逐件引用其 sourceUrl。标题不足以确定版本时保留缺口。原厂技术资料、供货与 SKU 会另行查证。在可用商品里比较不同的工作原理或组合，注明优缺点。用户已有的设备无需采购。',input:JSON.stringify({...brief,listings:[...listings.values()]}),
+  max_output_tokens:5500,text:format('hardware_intake_supply_comparison',schema)},'比较淘宝候选搭法');
+ return finish(answer.value,urls,queries,lookups,'candidates');
 }

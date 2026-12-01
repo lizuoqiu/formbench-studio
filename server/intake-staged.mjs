@@ -148,8 +148,15 @@ export async function studyIntake(input,env,send,signal,continuation){
     return {assessment,routes:[],rejectedRoutes:[],componentResearch:summary()};
   }
   if(plan.status!=='research')return fail(plan.note);
-  if(plan.supplyPolicy===supplyPolicy&&!state.supplyComparison&&plan.needs.some(n=>n.deviceUse==='dedicated-hardware')){
-    const supplyComparison=await compareSupply({plan,requirements,guide},env,send,signal);await save({supplyComparison});
+  const marketNeeded=(plan.supplyPolicy||env.FORMBENCH_PROCUREMENT_CHANNEL==='taobao')&&plan.needs.some(n=>n.deviceUse==='dedicated-hardware');
+  if(marketNeeded){
+    let market=state.supplyComparison;
+    if(market?.policy!==supplyPolicy||!market.approaches?.length){
+      const changed=market&&market.policy!==supplyPolicy;
+      market=await compareSupply({plan,requirements,guide},env,send,signal);
+      await save({supplyComparison:market,...(changed?{moduleSearch:null,candidate:null,review:null,assemblyGaps:null,followupChecks:{}}:{})});
+    }
+    if(!market.approaches.length)return fail(market.unconfirmed[0]||'淘宝候选暂时不足以组成这个方案。');
   }
   const selectionRules=supplySkill(guide),shortlist=state.supplyComparison?.approaches;
   await compareIntegratedModule({plan,requirements,sources,state,previous:oldResearch,sameNeed,save,selectionRules,shortlist},env,send,signal);

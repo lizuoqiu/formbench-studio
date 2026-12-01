@@ -122,12 +122,11 @@ test('per-part research also switches keys and retains only actual cited product
  assert.equal(calls,2);assert.equal(result.productUrl,url);assert.equal(result.model,'Vendor M1');
 });
 
-test('product lookup uses backup keys and returns neither credentials nor an unverified URL',async()=>{
- const env=environment(),url='https://item.taobao.com/item.htm?id=123';let calls=0;
- const result=completed();result.output.unshift({type:'web_search_call',action:{sources:[{url,title:'Fixture product'}]}});
+test('Taobao search does not consume model credits or expose either set of credentials',async()=>{
+ const env=environment();
  const response=await catalog(new Request('http://localhost/api/catalog',{method:'POST',body:JSON.stringify({name:'fixture',spec:'10 mm'})}),env,
-  async()=>++calls===1?quota():Response.json(result));
- const json=await response.json();assert.equal(response.status,200);assert.equal(calls,2);assert.equal(json.candidates[0].url,url);
+  ()=>assert.fail('Missing Taobao credentials must not issue a request to either service'));
+ const json=await response.json();assert.equal(json.status,'setup-required');assert.deepEqual(json.candidates,[]);
  for(const key of [env.OPENAI_API_KEY,env.OPENAI_API_KEY_2])assert.equal(JSON.stringify(json).includes(key),false);
 });
 

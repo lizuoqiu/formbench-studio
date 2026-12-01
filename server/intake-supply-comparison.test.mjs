@@ -8,12 +8,18 @@ const opts=[{id:'near',mechanism:'本地接收'},{id:'away',mechanism:'远程接
 const part=(id,i)=>({manufacturer:'Acme',modelId:id,orderCode:'',sourceUrl:urls[i],role:'source or transport'});
 const row=(layout,optionIds,parts)=>({layout,optionIds,parts,mechanism:'a documented route',advantage:'no soldering',drawback:'requires a receiver',whyRankedHere:'simpler setup'});
 const one=row('one-module',['near'],[part('D1',0)]),two=row('board-accessory',['away'],[part('B2',1),part('S3',2)]);
-test('before detailed selection the real versioned guide is sent to live-search; two-component alternative survives, and discovery does not verify either',async()=>{
+test('comparison ranks only actual Taobao leads, without running an open web search',async()=>{
  const guide=await intakeGuide();assert.ok(supplySkill(guide).includes('在场同步'));assert.ok(intakePlanSchema([{id:'x'}]).properties.supplyPolicy.enum.includes(supplyPolicy));
- let calls=0;const send=async(_,args)=>{calls++;const b=JSON.parse(args.body);assert.ok(b.instructions.includes(supplySkill(guide)));assert.equal(b.tool_choice,'required');
- return Response.json({status:'completed',model:'offline-test',output:[{type:'web_search_call',status:'completed',action:{type:'search',query:'assemblies',sources:urls.map(url=>({url}))}},{type:'message',content:[{type:'output_text',text:JSON.stringify({approaches:[two,one],unconfirmed:[]})}]}]});};
- const r=await compareSupply({plan,requirements:[],guide},{OPENAI_API_KEY:'fixture',OPENAI_MODEL:'fixture'},send,new AbortController().signal);
- assert.equal(calls,1);assert.equal(r.skillRevision,guide.skill.revision);assert.equal(r.level,'discovery-only');assert.equal(r.families.length,2);assert.equal(branchRank(r,['away']),0);assert.equal(branchRank(r,['near']),1);
+ const listingUrls=['1','2','3'].map(id=>'https://item.taobao.com/item.htm?id='+id);
+ const asListing=a=>({...a,parts:a.parts.map(p=>({...p,sourceUrl:listingUrls[urls.indexOf(p.sourceUrl)]}))});
+ let calls=0,lookups=0;const send=async(_,args)=>{calls++;const b=JSON.parse(args.body);assert.ok(b.instructions.includes(supplySkill(guide)));assert.equal(b.tools,undefined);
+ const value=calls===1?{queries:['控制板模块']}:{approaches:[asListing(two),asListing(one),one],unconfirmed:[]};
+ return Response.json({status:'completed',model:'offline-test',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});};
+ const env={OPENAI_API_KEY:'fixture',OPENAI_MODEL:'fixture',TAOBAO_APP_KEY:'app',TAOBAO_APP_SECRET:'secret',TAOBAO_ADZONE_ID:'11'};
+ const r=await compareSupply({plan,requirements:[],guide},env,send,new AbortController().signal,async q=>{
+  lookups++;return {status:'candidates',searchUrl:'https://s.taobao.com/search?q='+q,candidates:listingUrls.map((url,i)=>({url,title:'Plan '+i}))};
+ });
+ assert.equal(lookups,1);assert.equal(calls,2);assert.equal(r.skillRevision,guide.skill.revision);assert.equal(r.level,'discovery-only');assert.equal(r.families.length,2);assert.equal(r.approaches.length,2);assert.equal(branchRank(r,['away']),0);assert.equal(branchRank(r,['near']),1);
 });
 test('switching SKUs is not multiple architectures; incomplete pair and unknown URL cannot enter even shortlist; missing option is retained as unconfirmed',()=>{
  const r=catalogResult({approaches:[one,{...one,parts:[part('Other',0)]},two,{...two,parts:[part('B2',1),part('B2',1)]}],unconfirmed:[]},urls.slice(0,2),[],plan,'v');
