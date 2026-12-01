@@ -6,6 +6,7 @@ import {join,extname,basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
 import {unzipSync} from 'fflate';
+import {readPdfRanges} from './pdf-transfer.mjs';
 
 const maxBytes=16*1024*1024;
 export const assetRoot=env=>env.FORMBENCH_ASSET_DIR||join(homedir(),'.formbench','models');
@@ -14,20 +15,28 @@ function publicAddress(address){
   const [a,b]=address.split('.').map(Number);
   return a>0&&a!==10&&a!==127&&a<224&&!(a===169&&b===254)&&!(a===172&&b>=16&&b<=31)&&!(a===192&&b===168)&&!(a===100&&b>=64&&b<=127);
 }
-export async function sourceFetch(raw,{signal,fetcher=fetch,limit=maxBytes}={}){
+export async function sourceFetch(raw,{signal,fetcher=fetch,limit=maxBytes,pdfLimit,timeoutMs=limit===maxBytes?180000:35000}={}){
   let url=new URL(raw);
   for(let redirects=0;redirects<5;redirects++){
     if(url.protocol!=='https:'||url.username||url.password||url.port)throw Error('资料需要公开 HTTPS 地址。');
     const addresses=await lookup(url.hostname,{all:true});
     if(!addresses.length||addresses.some(({address})=>!publicAddress(address)))throw Error('资料地址未指向公开网站。');
-    const response=await fetcher(url,{signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(limit===maxBytes?180000:35000)]),redirect:'manual',headers:{'User-Agent':'Formbench/1.0 hardware-reference'}});
+    const bounded=AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(timeoutMs)]);
+    const response=await fetcher(url,{signal:bounded,redirect:'manual',headers:{'User-Agent':'Formbench/1.0 hardware-reference'}});
     if([301,302,303,307,308].includes(response.status)){
       url=new URL(response.headers.get('location'),url);await response.body?.cancel();continue;
     }
-    if(!response.ok){await response.body?.cancel();throw Error('资料下载返回 HTTP '+response.status);}
-    if(Number(response.headers.get('content-length'))>limit){await response.body?.cancel();throw Error('资料文件超过大小限制。');}
+    if(!response.ok){await response.body?.cancel();throw Object.assign(Error('资料下载返回 HTTP '+response.status),{status:response.status});}
+    const bound=pdfLimit&&/^application\/pdf\b/i.test(response.headers.get('content-type')||'')?pdfLimit:limit;
+    const oversize=()=>Object.assign(Error('资料文件超过大小限制。'),{code:'FORMBENCH_SOURCE_SIZE',limit:bound});
+    const length=Number(response.headers.get('content-length'));
+    if(length>bound){await response.body?.cancel();throw oversize();}
+    if(pdfLimit&&timeoutMs>=60000&&/^application\/pdf\b/i.test(response.headers.get('content-type')||'')){
+      const bytes=await readPdfRanges(response,url,{fetcher,signal:bounded},length);
+      if(bytes)return {bytes,url:url.href,type:response.headers.get('content-type'),disposition:response.headers.get('content-disposition')||''};
+    }
     const chunks=[];let size=0;
-    for await(const chunk of response.body){size+=chunk.length;if(size>limit)throw Error('资料文件超过大小限制。');chunks.push(chunk);}
+    for await(const chunk of response.body){size+=chunk.length;if(size>bound)throw oversize();chunks.push(chunk);}
     return {bytes:Buffer.concat(chunks),url:url.href,type:response.headers.get('content-type')||'',disposition:response.headers.get('content-disposition')||''};
   }
   throw Error('资料地址重定向过多。');

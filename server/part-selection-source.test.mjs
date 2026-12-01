@@ -72,12 +72,14 @@ test('a feature on a different product in a catalog or a hidden script cannot su
 });
 
 // A small, valid local datasheet exercises the same pdftotext path as an actual supplier PDF.
-function pdfSheet(){
-  const lines=[title,'SKU: CR-42A',overview,quote];
-  const content='BT /F1 11 Tf 40 750 Td 20 TL '+lines.map(line=>'('+line+') Tj T*').join(' ')+' ET';
-  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '+content.length+' >>\nstream\n'+content+'\nendstream'];
+function pdfSheet(pages=[[title,'SKU: CR-42A',overview,quote].map((s,i)=>[40,750-20*i,s])]){
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids ['+pages.map((_,i)=>(4+2*i)+' 0 R').join(' ')+'] /Count '+pages.length+' >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  for(const [i,lines] of pages.entries()){
+    const content=lines.map(([x,y,line])=>'BT /F1 11 Tf '+x+' '+y+' Td ('+line.replace(/[()\\]/g,'\\$&')+') Tj ET').join('\n');
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(5+2*i)+' 0 R >>',
+      '<< /Length '+Buffer.byteLength(content)+' >>\nstream\n'+content+'\nendstream');
+  }
   let pdf='%PDF-1.4\n';const offsets=[0];
   for(const [index,body] of objects.entries()){offsets.push(pdf.length);pdf+=(index+1)+' 0 obj\n'+body+'\nendobj\n';}
   const xref=pdf.length;
@@ -91,6 +93,19 @@ test('a supplier PDF can verify the exact part and printed passage without a mod
   assert.equal(result.status,'verified');
   assert.equal(result.sourceTitle,title);
   assert.equal(result.interfaceQuote,quote);
+});
+
+test('a wrapped PDF title and tabular SKU identify one product, not another valid catalog row',{
+ skip:spawnSync('pdftotext',['-v']).error?.code==='ENOENT'?'pdftotext is unavailable':false
+},async()=>{
+ const cover=[[40,755,'Technical Data'],[40,690,'Copper Labs Field'],[40,676,'Controller v2.1'],[40,661,'Overview of the device.'],
+  [40,550,'SKU'],[210,550,'Date'],[370,550,'Price'],[40,525,'CR-42A'],[210,525,'2026-01-01'],[370,525,'10']];
+ const next=[[40,755,'Copper Labs Field Controller v2.1'],[40,680,quote]],source=url+'.pdf';
+ const candidate={...part,model:'Copper Labs Field Controller v2.1, SKU CR-42A',sourceUrl:source};
+ assert.equal((await verify(candidate,pdfSheet([cover,next]),source)).status,'verified');
+ const second=[[40,510,'CR-42B'],[210,510,'2026-01-02'],[370,510,'20']];
+ assert.equal((await verify(candidate,pdfSheet([[...cover,...second],next]),source)).status,'unverified');
+ assert.equal((await verify({...candidate,model:candidate.model.replace('42A','42B')},pdfSheet([cover,next]),source)).status,'unverified');
 });
 
 test('supplier can separate a numeric SKU, a branded product heading and the full technical description',async()=>{

@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {partIdentity} from '../part-records.js';
+import {bindSelectionMembers} from './design-architecture.mjs';
+import {prepareBomHandoff,reintroducedPurchaseIssues} from './bom-handoff.mjs';
+import {reviewPackages} from './bom-procurement.mjs';
+import {bindRequirements,transferCoverage} from './design-requirements.mjs';
+import {transferReferenceKey} from './device-connection.mjs';
+
+const signal=new AbortController().signal;
+const parts=[
+ {model:'Acme Meter A3',kind:'purchase',role:'internal',placement:'mounted',qty:1},
+ {model:'Acme C-11 spare lead',kind:'purchase',role:'external',placement:'loose',qty:1},
+ {model:'Acme supply PS4 with fixed lead',kind:'purchase',role:'external',placement:'loose',qty:1},
+ {model:'Host computer',kind:'provided',role:'external',placement:'loose',qty:1}];
+const architecture=[{subsystem:'meter',members:parts.map((p,i)=>({...p,deviceUse:i===0?'product-core':'support'}))}];
+const intake={requirements:[{id:'R1',kind:'goal',text:'Record readings',acceptance:'A reading reaches the host',sourceIds:[]}],routes:[{id:'R'}]};
+const selection={parts,architecture,intake,requirementPlan:[{requirementId:'R1',routeIds:['R'],partIndices:[0,1,2,3],disposition:'implements',implementation:'Send readings'}],
+ modulePlan:{coreParts:[{partIndex:0}]},moduleEvidence:{sources:[],review:{verdict:'accept',partIndices:[0],requirementChecks:[{requirementId:'R1',verdict:'accept'}]}}};
+const cache=Object.fromEntries(parts.filter(p=>p.kind==='purchase').map((p,i)=>{
+ const url='https://supplier.example/product/'+i,sha='d'.repeat(64);
+ return [partIdentity(p),{productUrl:url,productIdentityCheck:{status:'matched',sourceSha256:sha,documentIdentity:{manufacturer:'Acme',orderCode:['A3','C-11','PS4'][i]}},
+ packagingPage:{productUrl:url,sha256:sha,passages:['In stock','Fixed lead supplies the meter input','This configuration is backordered']}}];
+}));
+const assess=({documents})=>({packages:documents.map(d=>({partIndex:d.owner,availability:d.owner===2?'out-of-stock':'in-stock',
+ stockRefs:[d.owner===2?2:0],covers:d.owner===2?[{otherPartIndex:1,unitsPerPackage:1,refs:[1],reason:'The integral lead reaches the only input.'}]:[]}))});
+test('sourced bill removes a redundant purchase, keeps identity, revisions and stock separate, and resumes reviews',async()=>{
+ const old=structuredClone(selection);old.architecture[0].members[1].model='Acme C-11 cable';old.architecture[0].members[3].model='已有电脑';
+ const checkpoint={},options={checkpoint,assess,assessMembers:async t=>({bindings:t.map(x=>({target:x.target,partIndex:3,reason:'Same host'}))})};
+ const {selection:s,report}=await prepareBomHandoff(old,cache,{},null,signal,options);
+ assert.deepEqual(s.parts.map(p=>p.model),[parts[0].model,parts[2].model,parts[3].model]);assert.deepEqual(s.requirementPlan[0].partIndices,[0,1,2]);
+ assert.equal(s.architecture[0].members.length,3);assert.equal(s.architecture[0].members[2].model,parts[3].model);
+ assert.equal(report.omitted[0].model,parts[1].model);assert.equal(report.omitted[0].suppliedBy,parts[2].model);
+ assert.equal(report.omitted[0].evidence[0].url,cache[partIdentity(parts[2])].productUrl);
+ assert.equal(report.cadReadiness,'ready');assert.equal(report.procurementReadiness,'needs-confirmation');assert.equal(report.cadVerification,'not-performed');
+ assert.equal(reintroducedPurchaseIssues(old,report).length,1);assert.equal(old.parts.length,4);
+ const resumed=await prepareBomHandoff(old,cache,{},null,signal,{checkpoint,assess:assert.fail,assessMembers:assert.fail});
+ assert.deepEqual(resumed.selection,s);
+});
+test('partially covered quantities stay in the list and a quote from another page cannot authorize a removal',async()=>{
+ const s=structuredClone(selection);s.parts[1].qty=2;
+ const r=await reviewPackages(s,cache,{},null,signal,{assess});assert.equal(r.removals.length,0);assert.ok(r.issues.length);
+ await assert.rejects(reviewPackages(selection,cache,{},null,signal,{assess:input=>{
+  const x=assess(input);x.packages.at(-1).covers[0].refs=[20];return x;
+ }}),/其他页面/);
+});
+test('selection row references resolve once including the hardware-use boundary',()=>{
+ const raw=[{subsystem:'test',members:[{partIndex:2,deviceUse:'support'}]}];
+ assert.equal(bindSelectionMembers(raw,parts).architecture[0].members[0].model,parts[2].model);
+ raw[0].members[0].partIndex=40;assert.equal(bindSelectionMembers(raw,parts).issues.length,1);
+});
+test('alternative proof is invalidated by direction, changed SKU or document revision',()=>{
+ const ref={component:'Meter family',sourceUrl:'https://example.org/family',interfaceQuote:'Radio on board'};
+ const t={id:'uplink',board:ref.component,terminal:'Host',direction:'board-to-terminal',payload:'readings',requiredCapability:'wireless readings',requirementIds:['R1'],evidence:[ref],wirelessEvidence:[],confirmation:'conditional'};
+ const spec=structuredClone(intake);spec.routes[0].routeReview={userOutcome:{requirementIds:['R1']},platformRoles:{transfers:[t]}};
+ const actual={partIndex:0,model:parts[0].model,sourceUrl:'https://example.org/A3',sourceSha256:'hash1',interfaceQuote:'Selected model can transmit readings'};
+ const e={sources:[{...actual,status:'verified',documentIdentity:{orderCode:'A3'},reading:{decision:'supported',identity:[{sourceUrl:actual.sourceUrl}]}}],
+  transferProofs:[{key:transferReferenceKey('R',t,ref),status:'supported',sources:[{...actual,orderCode:'A3'}]}]};
+ function covered(){const [b]=bindRequirements(spec,{...selection,selectedParts:parts,moduleEvidence:e},selection);const tr=b.routeAssessments[0].platformRoles.transfers[0];return transferCoverage(b,tr,tr.currentEvidenceIds);}
+ assert.ok(covered());t.direction='terminal-to-board';assert.equal(covered(),false);t.direction='board-to-terminal';
+ e.sources[0].documentIdentity.orderCode='A3B';assert.equal(covered(),false);e.sources[0].documentIdentity.orderCode='A3';e.sources[0].sourceSha256='hash2';assert.equal(covered(),false);
+});

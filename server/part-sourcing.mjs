@@ -1,8 +1,13 @@
-import {checkModulePlan,modulePlanInstructions,modulePlanSchema,moduleSelectionMethod,reviewModulePlan} from './part-selection.mjs';
+import {hardwareScopeInstructions} from './device-connection.mjs';
+import {packagingPage} from './bom-procurement.mjs';
+import {createHardwareDocumentReader} from './hardware-document-review.mjs';
+import {recoverSelectionDocument} from './selection-document-recovery.mjs';
+import {readProductOffer} from './product-offer-reader.mjs';
+import {checkModulePlan,intakeSelectionSchema,modulePlanInstructions,modulePlanSchema,moduleSelectionMethod,requirementPlanInstructions,requirementPlanIssues,reviewModulePlan,selectionUserContext} from './part-selection.mjs';
 import {inspectProductDocument} from './part-visual-reference.mjs';
 import {verifyFactoryInterfaces} from './factory-interfaces.mjs';
 import {proposedOrderIdentity,selectedOrderIdentity} from './documented-part-identity.mjs';
-import {architectureInstructions, architectureSchema, inspectArchitecture, productBoundaryIssues, validateArchitecture, motionRequirementsInstructions, motionRequirementsSchema, validMotionRequirements} from './design-architecture.mjs';
+import {architectureInstructions, architectureSchema, bindSelectionMembers, selectionArchitectureSchema, inspectArchitecture, productBoundaryIssues, validateArchitecture, motionRequirementsInstructions, motionRequirementsSchema, validMotionRequirements} from './design-architecture.mjs';
 import {partIdentity,factoryKinds} from '../part-records.js';
 import {MAX_DESIGN_PARTS} from '../cad-plan.js';
 import {structuredCall,format,addModelData,ModelStageError,designObjectScope,responseProvenance} from './design-review.mjs';
@@ -26,39 +31,63 @@ export const selectionSchema=object({name:string,summary:string,modulePlan:modul
 })}});
 export async function selectParts(ctx,env,send,signal,dependencies={}){
   const [guide,policy]=await Promise.all([officialStageGuide('planning',env),hardwarePolicyGuide('planning',env)]);
-  const request={instructions:guide.text+'\n'+architectureInstructions+'\n'+motionRequirementsInstructions+'\n'+designObjectScope+'\n'+policy.text+'\n'+modulePlanInstructions+'\n若提供 reselection，它记录的是先前实现路径的具体失败和约束。保持用户的原始目标，重选受影响模块，不把失败方案或评语当作用户原话。当前只做 Intake：选择一个可行架构、初始 BOM 和功能验收要求；不要在此完成 LLD、孔距、精确扭矩、公差、接线端子坐标或 CAD 推导。后续逐件研究、建模与修复阶段负责这些问题，能够纠正初始选型。不要试图在没有资料时穷尽解决整个项目。根据用户的目标与讨论，规划完整产品及 BOM，随后系统会逐件联网查证并下载 CAD。选完整厂名和准确订货型号，接口引用只写入 modulePlan，不猜测三轴尺寸。优先采用资料充分、控制链简明的成品驱动/通信模块；已有模块能完成时不堆叠裸芯片自制电路。数量可包含多份同型号。自制结构、需购买原料、整件已含附件分别写 custom、material、included，已含子件在 spec 写包含关系。尊重用户所有关键功能。核对接口的用途与供电要求，手机连接要区分数据与电机能源来源。确定主体必要的外壳、内部件、安装连接和线缆出口；先保留成品已有的壳体及配套，不为已有封装的产品重复设计外壳。外壳列 enclosure，内部安装件必须 mounted，独立外置配套列 external / loose。关键功能、轴数和主体完整性写入可检验的 requirements。由 AI 自主决定所有工程细节，不向用户要孔位或选型。总共不超过 '+MAX_DESIGN_PARTS+' 行，相同型号数量合并。返回精简方案、requirements 及完整零件表。',
+  const previous=ctx.baseDesign||ctx.repairCandidate?.design;
+  let reselection=ctx.reselection;
+  if(ctx.intake&&reselection){
+    const {reason,failedApproach,requiredInterface,previousParts}=reselection;
+    reselection={reason,failedApproach,requiredInterface,previousParts:previousParts?.map(({model,kind,purpose})=>({model,kind,purpose}))};
+  }
+  const request={instructions:(ctx.intake?hardwareScopeInstructions+'\n':'')+guide.text+'\n'+architectureInstructions+'\n'+motionRequirementsInstructions+'\n'+designObjectScope+'\n'+policy.text+'\n'+modulePlanInstructions+'\n若提供 reselection，它记录的是先前实现路径的具体失败和约束。保持用户的原始目标，重选受影响模块，不把失败方案或评语当作用户原话。当前只做 Intake：选择一个可行架构、初始 BOM 和功能验收要求；不要在此完成 LLD、孔距、精确扭矩、公差、接线端子坐标或 CAD 推导。后续逐件研究、建模与修复阶段负责这些问题，能够纠正初始选型。不要试图在没有资料时穷尽解决整个项目。根据用户的目标与讨论，规划完整产品及 BOM，随后系统会逐件联网查证并下载 CAD。选完整厂名和准确订货型号，接口引用只写入 modulePlan，不猜测三轴尺寸。每个 purchase 行（包括普通外接电源和线材）指定能查到单品的具体制造商与订货型号，通用额定值、长度或接头组合填 spec。厂商或供应商有目录号时填入 orderIdentity；同类产品的搜索词不能作为最终采购型号。优先采用资料充分、控制链简明的成品驱动/通信模块；已有模块能完成时不堆叠裸芯片自制电路。数量可包含多份同型号。自制结构、需购买原料、整件已含附件分别写 custom、material、included，已含子件在 spec 写包含关系。尊重用户所有关键功能。核对接口的用途与供电要求，手机连接要区分数据与电机能源来源。确定主体必要的外壳、内部件、安装连接和线缆出口；先保留成品已有的壳体及配套，不为已有封装的产品重复设计外壳。外壳列 enclosure，内部安装件必须 mounted，独立外置配套列 external / loose。关键功能、轴数和主体完整性写入可检验的 requirements。由 AI 自主决定所有工程细节，不向用户要孔位或选型。总共不超过 '+MAX_DESIGN_PARTS+' 行，相同型号数量合并。返回精简方案、requirements 及完整零件表。',
     tools:[{type:'web_search'}],tool_choice:'required',max_tool_calls:5,include:['web_search_call.action.sources'],
-    input:JSON.stringify({requirement:ctx.prompt,conversation:ctx.history,previousMotionRequirements:ctx.previousMotionRequirements,...(ctx.reselection?{reselection:ctx.reselection}:{}),previous:ctx.baseDesign||ctx.repairCandidate?.design,planningMethod:moduleSelectionMethod}),text:format('part_selection',selectionSchema)};
+    input:JSON.stringify({...selectionUserContext(ctx),previousMotionRequirements:ctx.previousMotionRequirements,...(reselection?{reselection}:{}),
+      previous:ctx.intake&&previous?{parts:previous.parts?.map(({model,kind,spec,qty,role,placement})=>({model,kind,spec,qty,role,placement}))}:previous,
+      planningMethod:moduleSelectionMethod}),text:format('part_selection',intakeSelectionSchema(ctx.intake,ctx.intake?
+       {...selectionSchema,properties:{...selectionSchema.properties,architecture:selectionArchitectureSchema}}:selectionSchema))};
+  if(ctx.intake)request.instructions+=' 架构 members 用本次 parts 的零基 partIndex 和 deviceUse；程序从该行取得货号、安装和采购类别。';
+  if(ctx.intake)request.instructions+='\n'+requirementPlanInstructions+' 既有体验原话在 experienceTerms，不能把自动送达改为用户主动取回。核心件可用两项原厂资料：sourceUrl 为技术页，orderSourceUrl 为能对应真实购买配置的原厂订货页；同页或不适用填空字符串。interfaceQuote 是阅读线索，独立资料审核会自行阅读原文。';
+  if(ctx.intake)request.instructions+=' 单独购买的材料也需选具体可订购的品名、规格和有售的配置。有目录号就记录。加工商包料时在 custom 行说明，避免让用户重复购买原料。';
   let result,moduleEvidence;
   const observed=new Set(),verifiedSources=new Map();
+  const readDocument=ctx.intake?recoverSelectionDocument(createHardwareDocumentReader(env,send,signal,{
+    fetchSource:dependencies.fetchSource,assess:dependencies.assessDocument}),env,send,signal,dependencies):undefined;
   for(let attempt=0;attempt<2;attempt++){
-    result=await structuredCall(send,env,signal,request,'规划零件');
-    const {architecture,motionRequirements,parts}=result.value;
-    validateArchitecture(architecture);
+    result=await structuredCall(send,env,signal,request,'规划零件',{nativeWebEvidence:Boolean(ctx.intake)});
+    const {motionRequirements,parts}=result.value;
     if(!validMotionRequirements(motionRequirements))throw Error('选型方案缺少有效的运动约定。');
     if(!Array.isArray(parts)||!parts.length||parts.length>MAX_DESIGN_PARTS)throw Error('零件规划数量无效。');
-    const issues=productBoundaryIssues(architecture,parts,{required:true});
-    for(const url of result.sourceUrls||[])observed.add(url);
+    const {architecture,issues}=bindSelectionMembers(result.value.architecture,parts);
     if(!issues.length){
-      const checked=await checkModulePlan(result.value,ctx,observed,{fetchSource:dependencies.fetchSource,signal,verifiedSources});
+      validateArchitecture(architecture);
+      result.value.architecture=architecture;
+      issues.push(...productBoundaryIssues(architecture,parts,{required:true}),...requirementPlanIssues(result.value,ctx.intake));
+    }
+    const currentSources=ctx.intake?result.webSourceUrls:result.sourceUrls;
+    for(const url of currentSources||[])observed.add(url);
+    if(!issues.length){
+      const checked=await checkModulePlan(result.value,ctx,observed,{fetchSource:dependencies.fetchSource,signal,verifiedSources,readDocument});
       issues.push(...checked.issues);
       if(!issues.length){
-        const review=await reviewModulePlan(ctx,result.value,checked.sources,env,send,signal,observed);
+        const review=await reviewModulePlan(ctx,result.value,checked.sources,env,send,signal,observed,readDocument);
         if(review.verdict==='accept'){moduleEvidence={sources:checked.sources,review};break;}
         issues.push(review.reason);
       }
     }
     if(attempt===1)throw Object.assign(new ModelStageError('核心硬件选型尚未通过。'+issues.slice(0,3).join(' ')),{actionRequired:'independent-hardware'});
     track(env,'selection.recheck',{reason:'independent-hardware'});
+    const modulePlan=result.value.modulePlan;
+    // A rejected model-proposed quote has not earned user-evidence provenance.
+    // The scoped user excerpts in the original request are still available.
+    const previousModulePlan=ctx.intake&&Array.isArray(modulePlan?.coreParts)?
+      {...modulePlan,coreParts:modulePlan.coreParts.map(row=>({...row,userQuote:''}))}:modulePlan;
     request.input=addModelData(request.input,{previousSummary:result.value.summary,architecture,issues,
-      previousParts:parts,previousModulePlan:result.value.modulePlan,task:'保留经过核实的选型，按所列具体缺口增量重选。查能通过接口工作的新模块、扩展件或技术资料，修正实际分工与 BOM，并同步核心行索引。'});
+      previousParts:parts,previousModulePlan,...(ctx.intake?{previousRequirementPlan:result.value.requirementPlan}:{}),task:'保留经过核实的选型，按所列具体缺口增量重选。查能通过接口工作的新模块、扩展件或技术资料，修正实际分工与 BOM，并同步核心行索引。'});
   }
   const evidence=inspectArchitecture(result.value.architecture,result.value.parts);
   const parts=result.value.parts.map(({orderIdentity,...part})=>{
     const identity=selectedOrderIdentity(part.model,orderIdentity);
     return identity?{...part,selectedIdentity:identity}:part;
   });
-  return {...result.value,moduleEvidence,parts,...(evidence.issues.length?{architectureIssues:evidence.issues}:{}),
+  return {...result.value,...(ctx.intake?{intake:ctx.intake}:{}),moduleEvidence,parts,...(evidence.issues.length?{architectureIssues:evidence.issues}:{}),
     generation:{...responseProvenance({...result,sourceUrls:[...observed]}),skills:guide.sources,policy:policy.skill}};
 }
 export const observedSources=responseSourceUrls;
@@ -158,22 +187,34 @@ function otherProductPages(fresh,primary,part){
  }
  return extra;
 }
-async function checkProductSources(record,fresh,previous,kind,part,fetchSource,signal){
+async function checkProductSources(record,fresh,previous,kind,part,fetchSource,signal,reviewOffer){
  const model=part.model;
   const known=previous?.identityStatus==='matched'&&previous.productIdentityCheck?.status==='matched'&&previous.productUrl?previous:null;
   const candidates=fresh.identityStatus==='mismatch'?[]:(fresh.productCandidates||[]).filter(url=>url.startsWith('https://')&&fresh.observedUrls?.includes(urlKey(url)));
  const primary=[...new Set([record.productUrl,...candidates.slice(0,3)].map(urlKey).filter(Boolean))];
  const additional=otherProductPages(fresh,primary,part);
  record.productChecks=[];let preferred;
+ const ambiguous=[];
  for(const url of [...primary,...additional]){
-    let check,status,note;
-   try{const doc=await fetchSource(url,{signal,limit:3*1024*1024});check=inspectProductDocument(doc,model,{orderIdentity:fresh.proposedIdentity,selection:record.selectedIdentity});status='retrieved';}
+    let check,status,note,doc;
+   try{doc=await fetchSource(url,{signal,limit:3*1024*1024});check=inspectProductDocument(doc,model,{orderIdentity:fresh.proposedIdentity,selection:record.selectedIdentity});status='retrieved';
+    if(reviewOffer&&fresh.identityStatus==='matched'&&primary.includes(url)&&fresh.observedUrls?.includes(url)&&
+       check.reason==='no-single-variant'&&ambiguous.length<2)ambiguous.push({doc,url});}
     catch(error){signal.throwIfAborted();check={status:'unverified',reason:'unreadable'};status='search-supported';note=error.message;}
    const discovered=additional.includes(url);
    if(discovered&&check.status==='matched'&&check.reason!=='product-identity')check={status:'unverified',reason:'no-product-record'};
     record.productChecks.push({url,status:check.status,reason:check.reason,...(note?{note}:{})});
-   if((!preferred&&!discovered)||check.status==='matched')preferred={url,check,status,note};
+   if((!preferred&&!discovered)||check.status==='matched')preferred={url,check,status,note,doc};
     if(check.status==='matched')break;
+  }
+  if(preferred?.check.status!=='matched'&&reviewOffer){
+   for(const {doc,url} of ambiguous){
+    const check=await reviewOffer(doc,model,record.selectedIdentity||fresh.proposedIdentity);
+    if(check?.status!=='matched')continue;
+    preferred={url,check,status:'retrieved',doc};
+    Object.assign(record.productChecks.find(row=>row.url===url),{status:check.status,reason:check.reason});
+    break;
+   }
   }
   if(known&&preferred?.check.status!=='matched'&&!record.productChecks.some(p=>p.url===known.productUrl&&p.reason!=='unreadable')){
     record.productUrl=known.productUrl;record.productIdentityCheck=known.productIdentityCheck;record.productStatus=known.productStatus;
@@ -186,6 +227,11 @@ async function checkProductSources(record,fresh,previous,kind,part,fetchSource,s
     const origin=sourceOrigin({...fresh,productUrl:preferred.url},'productUrl');if(origin)record.linkProvenance={...record.linkProvenance,productUrl:origin};
   }
   record.productIdentityCheck=preferred.check;record.productStatus=preferred.status;
+  delete record.packagingPage;
+  if(preferred.check.status==='matched'&&preferred.doc?.bytes&&fresh.researchProvenance){
+   const page=await packagingPage(preferred.doc,model,preferred.check.documentIdentity||record.selectedIdentity,signal);
+   if(page)record.packagingPage={...page,productUrl:preferred.url};
+  }
   if(preferred.note)record.productNote=preferred.note;else delete record.productNote;
 }
 export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},plan,dependencies={}){
@@ -262,7 +308,9 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
           const checkBuiltIns=fresh.identityStatus!=='mismatch'&&['purchase','included'].includes(kind)&&(claims.length||required.length);
           const documents=new Map();
           const read=checkBuiltIns?(url,opts)=>{if(!documents.has(url))documents.set(url,fetchSource(url,opts));return documents.get(url);}:fetchSource;
-          await checkProductSources(record,fresh,legacyFocused?null:retained,kind,part,read,signal);
+          const offerReader=['purchase','material'].includes(kind)&&fresh.researchProvenance?
+            (doc,model,identity)=>readProductOffer(doc,model,identity,env,send,signal):undefined;
+          await checkProductSources(record,fresh,legacyFocused?null:retained,kind,part,read,signal,offerReader);
           if(checkBuiltIns){
             record.factoryChecks=[];
             const verified=await verifyFactoryInterfaces(claims,record,read,signal,check=>record.factoryChecks.push(check));
@@ -345,7 +393,7 @@ export function sourcesForModel(parts,records){
       const {hardwareReference,geometryReference,sourcing,importedModel,...designPart}=part;
       inputPart=designPart;
     }else if(r?.cadDimensionConflict&&part.importedModel){const {importedModel,...rest}=part;inputPart=rest;}
-    return {...inputPart,...(r?{research:{...r,productChecks:undefined,productCandidates:undefined,observedUrls:undefined,researchProvenance:undefined,linkProvenance:undefined,usage:undefined,researchDraft:undefined,unverifiedEvidence:undefined,reconstructionDraft:undefined,reconstructionPrior:undefined,reconstruction:r.reconstruction?{sizeMm:r.reconstruction.sizeMm,description:r.reconstruction.description,datums:r.reconstruction.datums,assumptions:r.reconstruction.assumptions,engine:r.reconstruction.engine,coordinateSystem:'局部毫米坐标，完整模型包络中心为零点；datums 与模型使用同一坐标'}:null,importedModel:r.importedModel?{sizeMm:r.importedModel.sizeMm,sourceUrl:r.importedModel.sourceUrl,filename:r.importedModel.filename,sourceType:r.importedModel.sourceType,geometrySummary:r.importedModel.geometrySummary}:null}}:{})};
+    return {...inputPart,...(r?{research:{...r,packagingPage:undefined,productChecks:undefined,productCandidates:undefined,observedUrls:undefined,researchProvenance:undefined,linkProvenance:undefined,usage:undefined,researchDraft:undefined,unverifiedEvidence:undefined,reconstructionDraft:undefined,reconstructionPrior:undefined,reconstruction:r.reconstruction?{sizeMm:r.reconstruction.sizeMm,description:r.reconstruction.description,datums:r.reconstruction.datums,assumptions:r.reconstruction.assumptions,engine:r.reconstruction.engine,coordinateSystem:'局部毫米坐标，完整模型包络中心为零点；datums 与模型使用同一坐标'}:null,importedModel:r.importedModel?{sizeMm:r.importedModel.sizeMm,sourceUrl:r.importedModel.sourceUrl,filename:r.importedModel.filename,sourceType:r.importedModel.sourceType,geometrySummary:r.importedModel.geometrySummary}:null}}:{})};
   });
 }
 export function attachPartSources(design,cache){
@@ -360,8 +408,8 @@ export function attachPartSources(design,cache){
     if(imported)items.push({name:part.model+' '+imported.format.toUpperCase(),url:imported.sourceUrl,label:imported.sourceType==='manufacturer'?'原厂 CAD · 已导入':'供应商 CAD · 已导入'});
     else if(r.cadUrl)items.push({name:part.model+' CAD 资源',url:r.cadUrl,label:'模型来源 · 当前按尺寸建模'});
     const note=[r.detail,r.error,r.cadError,r.cadSearch,r.kind==='included'?'此件包含在主机中。':r.kind==='provided'?'用户已有设备，无需另购；接口与实机型号仍需核对。':''].filter(Boolean).join(' ').slice(0,1800);
-    const matched=r.extentMm?.length===3&&r.extentMm.every((n,i)=>Math.abs(n-part.sizeMm[i])<.02);
-    const measured=imported?.sizeMm?.every((n,i)=>Math.abs(n-part.sizeMm[i])<.02);
+    const matchesDesign=size=>part.sizeMm?.length===3&&size?.length===3&&size.every((n,i)=>Math.abs(n-part.sizeMm[i])<.02);
+    const matched=matchesDesign(r.extentMm),measured=matchesDesign(imported?.sizeMm);
     return {...display,kind:r.kind,hardwareReference:{kind:['custom','material','included','provided'].includes(r.kind)?r.kind:r.productUrl?'specified':'candidate',items,note,searchTerms:part.model},
       sourcing:{productIdentity:r.productIdentityCheck?.status||'unverified',productStatus:r.productStatus||r.kind,cadStatus:imported?'imported':r.reconstruction?'reconstructed':r.cadStatus||r.kind,queriedAt:r.queriedAt||'',model:part.model,
         ...(r.productIdentityCheck?.documentIdentity?{documentIdentity:r.productIdentityCheck.documentIdentity}:{}),

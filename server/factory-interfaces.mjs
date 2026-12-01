@@ -1,3 +1,5 @@
+import {readTechnicalDocument} from './technical-document.mjs';
+import {decodeDocumentHtml} from './model-spelling.mjs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {factoryKinds} from '../part-records.js';
@@ -87,18 +89,44 @@ function technicalSpecifications(html,headingRows=[],sharedCodes=[]){
 function pdfText(bytes,signal){
  return new Promise((resolve,reject)=>{const p=execFile('pdftotext',['-layout','-','-'],{signal,timeout:12000,maxBuffer:3*1024*1024},(err,out)=>err?reject(err):resolve(out));p.stdin.on('error',()=>{});p.stdin.end(bytes);});
 }
+// pdftotext -layout preserves the columns and line breaks of a product datasheet cover.
+function pdfCoverIdentity(cover){
+ const lines=cover.split(/\r?\n/),names=[],codes=[];
+ for(const paragraph of cover.trim().split(/\n[ \t]*\n/u).slice(0,5)){
+  const rows=paragraph.trim().split(/\r?\n/).map(row=>row.trim());
+  if(rows.length>=2&&rows.length<=3&&rows.every(row=>row.length<=90&&!/[.!?;:]$/.test(row)&&!/[ \t]{2,}/u.test(row)))names.push(rows.join(' '));
+ }
+ for(let i=0;i<lines.length;i++){
+  const cols=row=>row.trim().split(/(?: {2,}|\t+)/u);const headers=cols(lines[i]);
+  const positions=headers.map((label,n)=>/^(?:SKU|MPN|Order Code|Part Number)$/i.test(label)?n:-1).filter(n=>n>=0);
+  if(headers.length<2||positions.length!==1)continue;
+  let j=i+1;while(j<lines.length&&!lines[j].trim())j++;
+  for(;j<lines.length&&lines[j].trim();j++){
+   const row=cols(lines[j]),code=row[positions[0]];
+   if(row.length!==headers.length||!code||code.length>90||!/(?=^[\w.+/-]*\d)^[\w.+/-]+$/u.test(code))break;
+   codes.push(code);
+  }
+ }
+ return {names,codes};
+}
 async function documentFor(doc,model,proposal,selection,signal,{selectionEvidence=false}={}){
  const {bytes}=doc;if(!bytes?.length)return null;
  let body='',primary='',documentIdentity=null,specifications={},sheet;
- const makers=[],names=[];let productPage;
+ const makers=[],names=[],coverCodes=[];let productPage;
  try{makers.push(...new URL(doc.url).hostname.split('.').filter(s=>s.length>2&&!['www','docs','shop','com','net','org','cdn'].includes(s)));}catch{}
  if(bytes.subarray(0,5).toString()==='%PDF-'){
   body=await pdfText(bytes,signal);
-  primary=body.slice(0,2400);
+  const pages=body.split('\f',3);primary=pages[0].slice(0,2400);
+  const cover=pdfCoverIdentity(primary);coverCodes.push(...cover.codes);names.push(...cover.names);
+  // The repeated page heading can substantiate a wrapped cover title immediately followed by prose.
+  for(const page of pages.slice(1)){
+   const header=plain(page.trimStart().split(/\r?\n/,1)[0]);
+   if(header.length>=8&&header.length<=150&&plain(primary).includes(header))names.push(header);
+  }
   names.push(...primary.split(/\r?\n/).map(plain).filter(Boolean).slice(0,6));
  }
  else {
-  const html=bytes.toString('utf8');
+  const html=decodeDocumentHtml(doc);
   productPage=selectionEvidence?selectionPageContent(html):undefined;
   const p=inspectProductDocument(doc,model,{withDescription:true,orderIdentity:proposal,selection,selectionPage:productPage});
   if(p.hasProduct){if(p.status!=='matched')return null;body=p.description;documentIdentity=p.documentIdentity;}
@@ -118,7 +146,7 @@ async function documentFor(doc,model,proposal,selection,signal,{selectionEvidenc
   }
  }
  if(!documentIdentity){
-  const codes=[...new Set([...plain(primary).matchAll(listedCode)].map(m=>m[1].replace(/[.,]+$/,'')))];
+  const codes=[...new Set([...coverCodes,...Array.from(plain(primary).matchAll(listedCode),m=>m[1].replace(/[.,]+$/,''))])];
   if(codes.length>1)return null;
   const byline=/(?:manufacturer|brand|制造商|品牌)\s*[:：]\s*([^<\n.;。]{1,90}?)(?=\s+(?:SKU|MPN|Model|Product|型号|订货号)\b|[<\n.;。]|$)/gi;
   const explicitManufacturers=[...primary.matchAll(byline)].map(m=>plain(m[1]));
@@ -158,7 +186,7 @@ export async function verifyFactoryInterfaces(claims,record,fetchSource,signal,o
  const candidates=[...new Set([...pending.map(p=>p.url),urlKey(record.sourceUrl),...tech,urlKey(record.productUrl)])].filter(u=>urls.has(u));
  for(const u of candidates.slice(0,6)){
   let doc;
-  try{doc=await documentFor(await fetchSource(u,{signal,limit:6*1024*1024}),record.model,record.proposedIdentity,record.selectedIdentity,signal);}
+  try{doc=await documentFor(await readTechnicalDocument(u,{signal,fetchSource,timeoutMs:35000}),record.model,record.proposedIdentity,record.selectedIdentity,signal);}
   catch{signal?.throwIfAborted();continue;}
   for(const p of pending){
    if(p.result)continue;
@@ -178,4 +206,4 @@ export async function verifyFactoryInterfaces(claims,record,fetchSource,signal,o
  return pending.flatMap(p=>p.result?[p.result]:[]);
 }
 
-export {documentFor as readPartEvidenceDocument};
+export {documentFor as readPartEvidenceDocument,pdfText as readPartPdfText};

@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {design} from './design.mjs';
 import {reviewDraftBrowser} from './draft-browser.mjs';
-import {answerBeforeStarting,pendingDesignQuestion,readDesignPayload,readDesignRequest} from './design-conversation.mjs';
+import {answerBeforeStarting,designHistory,pendingDesignQuestion,readDesignPayload,readDesignRequest} from './design-conversation.mjs';
 import {clearBillingFailure,isApiRateLimitFailure} from './openai-response.mjs';
 import {resetOpenAIKeyPool} from './openai-keys.mjs';
 import {bindJobForgeTools} from './forge-workflow-tools.mjs';
@@ -155,10 +155,10 @@ export async function designJobs(request,env,{run=design}={}){
     try{
       ({input}=await readDesignPayload(request));
       profile=checkChoice(input,env,request.headers.get('X-Formbench-Provider'));
+      const ctx=await readDesignRequest(new Request(request.url,{method:'POST',body:JSON.stringify({...input,action:'generate'})}),env);
+      if(pendingDesignQuestion(ctx))return response({error:answerBeforeStarting},409);
+      if(ctx.intake)input.intake=ctx.intake;
     }catch(e){return response({error:e.message},e.status||400);}
-    // Validate before persisting or starting a paid background operation.
-    const ctx=await readDesignRequest(new Request(request.url,{method:'POST',body:JSON.stringify({...input,action:'generate'})}));
-    if(pendingDesignQuestion(ctx))return response({error:answerBeforeStarting},409);
     if(input.forgeProject===undefined && env.FORMBENCH_FORGE_MCP_DEFAULT_PROJECT && !env.FORMBENCH_FORGE_MCP_JOB_ID) {
       input.forgeProject=env.FORMBENCH_FORGE_MCP_DEFAULT_PROJECT;
     }
@@ -224,8 +224,9 @@ async function existingJob(request,env,run,id,action,options){
     const handoff=failedApiRateLimit(job)?quotaRoute(job.policy,job.provider,{actionRequired:'api-rate-limit'},env,false,job):null;
     if(handoff?.stop)return response({error:handoff.message,actionRequired:handoff.stop,retryable:false},handoff.status||409);
     if(instruction!==undefined){
+      if(job.input.intake)return response({error:'新增要求需要重新确认。请返回工作台，在需求访谈中提交修改。保留现有要求时可以直接重试。',actionRequired:'intake-required'},409);
       const input={...job.input,conversation:[...(job.input.conversation||[]),{role:'user',text:instruction}]};
-      try{await readDesignRequest(new Request(request.url,{method:'POST',body:JSON.stringify(input)}));}catch(error){return response({error:error.message},error.status||400);}
+      try{await readDesignRequest(new Request(request.url,{method:'POST',body:JSON.stringify(input)}),env);}catch(error){return response({error:error.message},error.status||400);}
       job.input=input;delete job.state.repair;delete job.state.draft;delete job.state.generationRecovery;
     }
     if(pauseAfterAttempt!==undefined)await atomic(file(env,id,'control.json'),{pauseAfterAttempt});
@@ -243,6 +244,9 @@ async function existingJob(request,env,run,id,action,options){
   if(request.method!=='GET'||action)return response({error:'不支持此操作。'},405);
   if(job.status==='running'&&!active.has(id)&&!queued.has(id)&&!await savedCheckpoint(job,env))start(job,env,run);
   const visible=publicJob(job);
+  if(job.status==='complete'&&job.result?.revisionIntake&&new URL(request.url).searchParams.get('revision')==='1'){
+    visible.conversation=designHistory(job.input.conversation||[]);
+  }
   if(job.status==='paused'){
     try{await readPreviewCad(job,env);visible.previewAvailable=true;}
     catch{visible.previewAvailable=false;}

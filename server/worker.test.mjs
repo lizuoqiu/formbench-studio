@@ -14,7 +14,7 @@ test('only valid app tokens for this Access policy can dispatch same-origin requ
  }
  assert.equal(calls,1);
  const read=(path,token)=>worker.fetch(new Request('https://example.org'+path,{headers:token?{'Cf-Access-Jwt-Assertion':token}:{}}),env);
- assert.equal((await read('/api/capabilities')).status,403);assert.deepEqual(await (await read('/api/capabilities',valid)).json(),{ai:false,catalog:false,cart:'manual'});
+ assert.equal((await read('/api/capabilities')).status,403);assert.deepEqual(await (await read('/api/capabilities',valid)).json(),{ai:false,catalog:false,cart:'manual',intakeResume:'unavailable'});
  assert.equal((await read('/api/auth/status')).status,403);assert.deepEqual((await (await read('/api/auth/status',valid)).json()).authenticated,false);
 });
 

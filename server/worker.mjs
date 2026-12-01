@@ -15,7 +15,7 @@ export function makeWorker({keys=signingKeys,generate=design,search=catalog,cart
  const url=new URL(request.url);
  if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(request);
  const account=isAccountRoute(url.pathname),caps=url.pathname==='/api/capabilities';
- const handler=account?accounts:caps?(_r,e)=>capabilities(e):url.pathname==='/api/design'?generate:url.pathname==='/api/catalog'?search:url.pathname==='/api/cart'?(r,e)=>buyerAction(r,e,'cart',cart):null;
+ const handler=account?accounts:caps?async(_r,e)=>{const info=capabilities(e);return Response.json({...await info.json(),intakeResume:'unavailable'},{headers:info.headers});}:url.pathname==='/api/design'?generate:url.pathname==='/api/catalog'?search:url.pathname==='/api/cart'?(r,e)=>buyerAction(r,e,'cart',cart):null;
  if(!handler)return error('此接口仅在本机可用，或不存在。',404);
  if(!account&&request.method!==(caps?'GET':'POST'))return error('不支持此方法。',405);
  const issuer=env.ACCESS_ISSUER,audience=env.ACCESS_AUD;

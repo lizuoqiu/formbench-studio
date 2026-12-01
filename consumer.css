@@ -27,6 +27,9 @@ button.picker{padding:4px 9px;font-size:12px;font-weight:650;border:1px solid #b
 .discussion-card h3{font-size:16px;margin:0 0 10px}
 .discussion-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:8px}
 .discussion-card:has(.intake-form){background:#fff;border-color:#d5e0ec;padding:18px 20px}
+.discussion-card .outcome-review{margin-top:14px;padding-top:12px;border-top:1px solid #d5e0ec;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.discussion-card .outcome-review summary{cursor:pointer}
+.outcome-review li>p,.outcome-review li>h4{margin:.35em 0}
 .intake-form{display:grid;gap:18px;color:#1b3045}
 .intake-field{border:0;min-inline-size:0;margin:0;padding:0}
 .intake-field legend{font-size:15px;font-weight:650;padding:0;margin:0 0 8px;overflow-wrap:anywhere}

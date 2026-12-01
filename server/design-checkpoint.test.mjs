@@ -5,6 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {designJobs} from './design-jobs.mjs';
+import {readDesignRequest} from './design-conversation.mjs';
+import {signIntake} from './intake-record.mjs';
 import {hasLocalCodex} from './openai-response.mjs';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -164,4 +166,57 @@ test('resuming review reuses saved CAD for the same draft and placement',async t
  const {same,differentRound,changed}=await checked;
  assert.deepEqual(same,cad);assert.equal(differentRound,null);assert.equal(changed,null);
  await wait(100);
+});
+
+test('a job verifies the signed ready interview before it starts and preserves it on a plain retry',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'formbench-intake-handoff-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={FORMBENCH_JOB_DIR:dir,FORMBENCH_INTAKE_SECRET:'test-interview-key'};
+ const input={prompt:'A reading light'},ctx=await readDesignRequest(request('',input),env);
+ const record={version:1,requirements:[{id:'light',kind:'goal',sourceIds:['prompt'],text:'A reading light',acceptance:'Provides light for reading.'}],routes:[]};
+ const intake=await signIntake(record,ctx,'ready',env);
+ const calls=[];
+ const run=async(r,_env,_send,w)=>{
+  calls.push((await r.json()).intake);
+  return Response.json({paused:true,error:'Test checkpoint'},{status:202});
+ };
+ const create=extra=>designJobs(request('',{...input,...extra}),env,{run});
+ for(const extra of [{intake:{...intake,routes:[{id:'client-invented'}]}},{intake:await signIntake(record,ctx,'ask',env)},{intake,conversation:[{role:'user',text:'Add a button.'}]}]){
+  const response=await create(extra);assert.equal(response.status,409);
+ }
+ assert.equal(calls.length,0);
+ const created=await create({intake});assert.equal(created.status,202);
+ const {id}=await created.json(),file=join(dir,id,'job.json');
+ const waitPaused=async()=>{
+  for(let i=0;i<100;i++){
+   const saved=JSON.parse(await readFile(file,'utf8'));
+   if(saved.status==='paused')return saved;
+   await wait(20);
+  }
+  assert.fail('Expected the fixture job to pause');
+ };
+ const paused=await waitPaused();assert.deepEqual(paused.input.intake,intake);
+ const revision=await designJobs(request('/'+id+'/retry',{instruction:'I need a different outcome'}),env,{run});
+ assert.equal(revision.status,409);assert.equal((await revision.json()).actionRequired,'intake-required');
+ assert.deepEqual(await waitPaused(),paused);assert.deepEqual(calls,[intake]);
+ const resumed=await designJobs(request('/'+id+'/retry',{}),env,{run});assert.equal(resumed.status,202);
+ await waitPaused();
+ assert.deepEqual(calls,[intake,intake]);
+});
+
+test('only reopening a completed version for revision returns its normalized prior turns',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'formbench-completed-handoff-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const id=randomUUID(),folder=join(dir,id);await mkdir(folder);
+ const env={FORMBENCH_JOB_DIR:dir};
+ const conversation=[{role:'assistant',topic:'use',text:'提醒方式？',debug:'private unrelated value'},{role:'user',text:'灯光',other:'unused'}];
+ const job={id,input:{prompt:'桌面提醒',conversation},result:{design:{name:'桌面灯'},revisionIntake:{version:1,receipt:'private-fixture'}},state:{},status:'complete'};
+ await writeFile(join(folder,'job.json'),JSON.stringify(job));
+ const run=()=>{throw Error('Reading a completed project must not start a model.');};
+ const ordinary=await (await designJobs(request('/'+id),env,{run})).json();
+ assert.equal(ordinary.conversation,undefined);
+ const reopened=await (await designJobs(request('/'+id+'?revision=1'),env,{run})).json();
+ assert.deepEqual(reopened.conversation,[{role:'assistant',topic:'use',text:'提醒方式？'},{role:'user',text:'灯光'}]);
+ assert.deepEqual(reopened.revisionIntake,job.result.revisionIntake);
+ delete job.result.revisionIntake;await writeFile(join(folder,'job.json'),JSON.stringify(job));
+ const legacy=await (await designJobs(request('/'+id+'?revision=1'),env,{run})).json();
+ assert.equal(legacy.conversation,undefined);assert.equal(legacy.design.name,'桌面灯');
 });

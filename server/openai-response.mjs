@@ -10,6 +10,7 @@ export function pinApiModel(env,model,effort){
 export const withWorkflowTools=(env,run)=>({...env,[workflowTools]:{run,baseEnv:env}});
 export const withLocalCodex=(env,config)=>({...env,[localCodex]:config});
 export const hasLocalCodex=env=>Boolean(env[localCodex]);
+export const localCodexEffort=env=>env[localCodex]?.effort;
 // Keep the CLI path of the scoped local runner, including injected/test runners.
 export function pinLocalModel(env,model,effort){
   return withLocalCodex(env,{...env[localCodex],model,effort,allStages:true});
@@ -95,11 +96,11 @@ export async function readOpenAIResponse(response,signal,onEvent){
     return result;
   }
   const reader=response.body.getReader(),decoder=new TextDecoder();let pending='',terminal;
-  function event(block){
+  async function event(block){
     const data=block.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n');
     if(!data||data==='[DONE]')return;
     const value=JSON.parse(data);
-    onEvent?.(value);
+    await onEvent?.(value);
     if(value.type==='error')checkUpstreamError(value);
     if(value.type==='response.failed'||value.response?.error)checkUpstreamError(value.response||value);
     if(['response.completed','response.incomplete','response.failed'].includes(value.type))terminal=value.response;
@@ -109,9 +110,9 @@ export async function readOpenAIResponse(response,signal,onEvent){
     for(;;){
       signal?.throwIfAborted();const {value,done}=await reader.read();
       pending+=decoder.decode(value||new Uint8Array(),{stream:!done});
-      let match;while((match=/\r?\n\r?\n/.exec(pending))){event(pending.slice(0,match.index));pending=pending.slice(match.index+match[0].length);}
+      let match;while((match=/\r?\n\r?\n/.exec(pending))){await event(pending.slice(0,match.index));pending=pending.slice(match.index+match[0].length);}
       if(terminal){await reader.cancel();return terminal;}
-      if(done){event(pending);if(terminal)return terminal;break;}
+      if(done){await event(pending);if(terminal)return terminal;break;}
     }
     throw Error('OpenAI 流式连接结束，但未收到完整结果。');
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -136,7 +137,7 @@ export async function requestOpenAI(send,env,options,onEvent){
   const heartbeat=setInterval(()=>track(env,'ai.wait',{...ctx,durationMs:elapsed()}),30000);heartbeat.unref?.();
   try{const out=await executeCall(send,env,options,event=>{
     if(['formbench.codex.turn-started','formbench.codex.search','response.web_search_call.completed'].includes(event.type))track(env,'ai.activity',{...ctx,kind:event.type});
-    onEvent?.(event);
+    return onEvent?.(event);
   });const u=out.result?.usage||{};track(env,'ai.finish',{...ctx,durationMs:elapsed(),statusCode:out.response.status,status:out.result?.status,inputTokens:u.input_tokens,outputTokens:u.output_tokens});return out;
   }catch(e){track(env,'ai.failed',{...ctx,reason:e.quotaExhausted?'codex-quota':e.actionRequired||e.name,durationMs:elapsed()});throw e;}finally{clearInterval(heartbeat);}
 }
@@ -200,7 +201,7 @@ export function responseSourceUrls(response){
   const add=value=>{try{const url=new URL(value);url.hash='';if(url.protocol==='https:')urls.add(url.href);}catch{}};
   for(const item of response.output||[]){
     for(const source of item.action?.sources||[])add(source.url);
-    if(item.action?.type==='open_page'||item.type==='web_search'&&item.action?.type==='find_in_page')add(item.action.url);
+    if(['open_page','find_in_page'].includes(item.action?.type))add(item.action.url);
     for(const content of item.content||[])for(const citation of content.annotations||[])add(citation.url);
   }
   return urls;

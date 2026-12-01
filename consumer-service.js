@@ -7,6 +7,7 @@ import {MAX_DESIGN_PARTS} from './cad-plan.js';
 
 const localUrl='http://127.0.0.1:4173/', cartUrl='https://cart.taobao.com/cart.htm';
 const text=(s,max=500)=>typeof s==='string'?s.trim().slice(0,max):'';
+const isRecord=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const id=n=>typeof n==='string'&&/^\d{1,25}$/.test(n);
 const place=()=>new URL(globalThis.location.href);
 const isPages=()=>/(?:^|\.)github\.io$/i.test(place().hostname);
@@ -16,11 +17,12 @@ async function call(path,body,signal){
   if(isPages())throw Object.assign(Error('此静态页面未连接生成服务，请在本机打开设计工作台。'),{localUrl});
   const response=await fetch(new URL('./api/'+path,place()),{
     method:body===undefined?'GET':'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal,
-    ...(body===undefined?{}:{headers:{'Content-Type':'application/json',...(path==='design'&&body.provider?{'X-Formbench-Provider':body.provider}:{})},body:JSON.stringify(body)})
+    ...(body===undefined?{}:{headers:{'Content-Type':'application/json',...(['design','intake-cancel'].includes(path)&&body.provider?{'X-Formbench-Provider':body.provider}:{})},body:JSON.stringify(body)})
   });
-  const data=await response.json().catch(()=>null);
+  let data;
+  try{data=await response.json()}catch(error){if(response.ok&&body?.action==='discuss'&&['TypeError','TimeoutError'].includes(error.name))throw error}
   if(!response.ok||!data||typeof data!=='object'){
-    const error=Object.assign(Error(text(data?.error)||'暂时无法连接服务。'),{actionRequired:data?.actionRequired,status:response.ok?503:response.status});
+    const error=Object.assign(Error(text(data?.error)||'暂时无法连接服务。'),{actionRequired:data?.actionRequired,retryable:data?.retryable,status:response.ok?503:response.status});
     const candidate=data?.repairCandidate;
     if(path==='design'&&response.status===502&&candidate?.design&&typeof candidate.design==='object'&&!Array.isArray(candidate.design)&&Array.isArray(candidate.issues)){
       const issues=candidate.issues.slice(0,12).map(issue=>text(issue,2000)).filter(Boolean);
@@ -48,7 +50,11 @@ function helperPresent(){
 }
 export async function serviceCapabilities(){
   const fallback=capabilityFallback();
-  const [ext,d]=await Promise.all([helperPresent(),isPages()?null:call('capabilities').catch(()=>null)]);
+  let retryableRead=false;
+  const [ext,d]=await Promise.all([helperPresent(),isPages()?null:call('capabilities').catch(error=>{
+    retryableRead=error.retryable!==false&&!error.actionRequired&&(['TypeError','TimeoutError'].includes(error.name)||[408,502,503,504,522,524].includes(error.status));
+    return null;
+  })]);
   const entries=Array.isArray(d?.designProviders)?d.designProviders:[];
   if(!entries.length&&d?.ai&&d.aiProvider)entries.push({id:d.aiProvider,model:d.aiModel,effort:d.reasoningEffort});
   const designProviders=entries.filter(p=>['openai-api','local-codex'].includes(p?.id)).map(p=>{
@@ -60,7 +66,8 @@ export async function serviceCapabilities(){
     }));
     return {id:p.id,model,effort,models};
   });
-  return {...fallback,...(d?{designProviders}:{}),...(d?.designJobs===true?{designJobs:true}:{}),...(d?.cadEngine==='forgecad'?{cadEngine:'forgecad'}:{}),...(hereIsLocal()&&d?.shoppingWindow===true?{shoppingWindow:true}:{}),ai:d?.ai===true,...(d?.ai===true&&d.aiProvider==='openai-api'&&d.designImages===true?{designImages:true}:{}),...(d?.ai===true&&text(d.aiModel,180)?{aiModel:text(d.aiModel,180)}:{}),...(['local-codex','openai-api'].includes(d?.aiProvider)?{aiProvider:d.aiProvider}:{}),catalog:d?.catalog===true,cart:ext?'browser':d?.cart==='official'?'official':'manual'};
+  return {...fallback,...(retryableRead?{retryableRead:true}:{}),...(d?{designProviders}:{}),...(['durable','unavailable'].includes(d?.intakeResume)?{intakeResume:d.intakeResume}:{}),
+    ...(text(d?.intakeResumeOwner,256)?{intakeResumeOwner:d.intakeResumeOwner}:{}),...(d?.designJobs===true?{designJobs:true}:{}),...(d?.cadEngine==='forgecad'?{cadEngine:'forgecad'}:{}),...(hereIsLocal()&&d?.shoppingWindow===true?{shoppingWindow:true}:{}),ai:d?.ai===true,...(d?.ai===true&&d.aiProvider==='openai-api'&&d.designImages===true?{designImages:true}:{}),...(d?.ai===true&&text(d.aiModel,180)?{aiModel:text(d.aiModel,180)}:{}),...(['local-codex','openai-api'].includes(d?.aiProvider)?{aiProvider:d.aiProvider}:{}),catalog:d?.catalog===true,cart:ext?'browser':d?.cart==='official'?'official':'manual'};
 }
 
 const sampleRows=[
@@ -77,7 +84,7 @@ export function sampleDesign(){
     steps:['分别为两只 LED 串联限流电阻后连接到控制板。','连接按钮和 USB 数据线，写入切换状态的程序。','依次测试两种状态，再按实物尺寸确认安装位置。']};
 }
 const size=v=>Array.isArray(v)&&v.length===3&&v.every(x=>Number.isFinite(x)&&x>0)?v:null;
-function citationUrl(value){
+export function citationUrl(value){
   try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?u.href:'';}catch{return '';}
 }
 function partReference(raw){
@@ -123,6 +130,26 @@ function normalizeDesign(d){
   if(generation&&g.designReview?.status==='preview-reviewed'&&Array.isArray(g.designReview.checks)){
     generation.designReview=structuredClone(g.designReview);
   }
+  if(generation&&g.intake?.version===1&&Array.isArray(g.intake.routes)){
+    const requirements=Array.isArray(g.intake.requirements)?g.intake.requirements.filter(r=>typeof r?.id==='string'&&typeof r.text==='string').map(r=>({id:r.id,text:r.text,...(text(r.acceptance,1500)?{acceptance:text(r.acceptance,1500)}:{})})):[];
+    generation.intake={version:1,...(requirements.length?{requirements}:{}),routes:g.intake.routes.filter(route=>typeof route?.name==='string').map(route=>({
+      id:route.id,name:text(route.name,400),capability:text(route.capability,2000),useImpact:text(route.useImpact,2000),
+      ...(isRecord(route.comparison)?{comparison:structuredClone(route.comparison)}:{}),
+      ...(isRecord(route.routeReview)?{routeReview:structuredClone(route.routeReview)}:{}),
+      ...(Array.isArray(route.softwareDependencies)?{softwareDependencies:route.softwareDependencies.map(item=>({
+        name:text(item?.name,200),role:text(item?.role,800),acceptance:text(item?.acceptance,900),sourceUrl:citationUrl(item?.sourceUrl)
+      }))}:{}),
+      sources:(Array.isArray(route.sources)?route.sources:[]).flatMap(source=>{
+        const url=citationUrl(source?.url);
+        return url?[{url,title:text(source.title,500)}]:[];
+      })
+    }))};
+  }
+  if(generation&&g.connectionDelivery?.scope==='hardware-design'){
+    const {paths,handoffs,routeAssessments}=g.connectionDelivery;
+    generation.connectionDelivery={scope:'hardware-design',paths:Array.isArray(paths)?structuredClone(paths):[],handoffs:Array.isArray(handoffs)?structuredClone(handoffs):[],
+      ...(Array.isArray(routeAssessments)&&routeAssessments.length?{routeAssessments:structuredClone(routeAssessments)}:{})};
+  }
   const research=g?.mechanicalResearch;
   if(generation&&['searched','no-candidates','unavailable'].includes(research?.status)&&
     Number.isInteger(research.requested)&&research.requested>=0&&Number.isInteger(research.found)&&research.found>=0&&research.found<=research.requested){
@@ -135,32 +162,42 @@ function normalizeDesign(d){
 }
 export async function discussDesign(context,signal){
   const data=await call('design',{...context,action:'discuss'},signal);
-  if(data.design)return {design:normalizeDesign(data.design)};
-  if(data.decision==='ready')return {decision:'ready'};
+  if(data.design)return {design:normalizeDesign(data.design),...(isRecord(data.revisionIntake)?{revisionIntake:data.revisionIntake}:{})};
+  const intake=isRecord(data.intake)?{intake:data.intake}:{};
+  if(data.decision==='ready')return {decision:'ready',...intake};
+  if(data.decision==='unresolved'&&text(data.message,2000))return {decision:'unresolved',message:text(data.message,2000),...intake};
   if(data.decision==='ask'){
     const list=data.questions===undefined?[data]:data.questions;
     if(Array.isArray(list)&&list.length>=1&&list.length<=4&&list.every(q=>q&&text(q.question,600)&&
       Array.isArray(q.options)&&q.options.length<=3&&q.options.every(o=>text(o,160)))){
       const questions=list.map(q=>({question:text(q.question,600),options:q.options.map(o=>text(o,160)),
         ...(['outcome','use'].includes(q.topic)?{topic:q.topic}:{})}));
-      return {decision:'ask',...questions[0],questions};
+      return {decision:'ask',...questions[0],questions,...intake};
     }
   }
   throw Error('没有收到有效的设计回复，请重试。');
 }
-export async function generateDesign(prompt,{onProgress,context,signal,iterative=false,resumeJobId,retry=false,versionContext}={}){
+export function cancelIntake(body){return call('intake-cancel',body)}
+export async function activeIntakeOwner(signal){
+  const caps=await call('capabilities',undefined,signal);
+  return caps.intakeResume==='durable'?text(caps.intakeResumeOwner,256):'';
+}
+export async function generateDesign(prompt,{onProgress,onRevisionIntake,context,signal,iterative=false,resumeJobId,retry=false,versionContext}={}){
   if(typeof prompt!=='string'||!prompt.trim()||prompt.length>10000)throw Error('请填写 1–10000 字的设计需求。');
   onProgress?.('request');
   const input={...(context?{...context,action:'generate'}:{}),prompt:prompt.trim()};
   const data=iterative?await runDesignJob(input,{call,signal,onProgress,resumeJobId,retry,versionContext}):await call('design',input,signal);
   onProgress?.('response');
-  return normalizeDesign(data.design);
+  const design=normalizeDesign(data.design);
+  if(isRecord(data.revisionIntake))onRevisionIntake?.(data.revisionIntake);
+  return design;
 }
 export async function loadCompletedDesignJob(id){
   if(!/^[a-f0-9-]{36}$/.test(id))throw Error('设计任务地址无效。');
-  const job=await call('design-jobs/'+id);
+  const job=await call('design-jobs/'+id+'?revision=1');
   if(job.status!=='complete')throw Error(job.error||job.progress?.message||'设计任务尚未完成。');
-  return {design:normalizeDesign(job.design),prompt:text(job.prompt,10000),policy:job.policy,model:job.model,effort:job.effort};
+  return {design:normalizeDesign(job.design),prompt:text(job.prompt,10000),policy:job.policy,model:job.model,effort:job.effort,
+    ...(isRecord(job.revisionIntake)?{revisionIntake:job.revisionIntake}:{}),...(Array.isArray(job.conversation)?{conversation:job.conversation}:{})};
 }
 function detail(raw){
   if(!raw||typeof raw!=='object')return null;

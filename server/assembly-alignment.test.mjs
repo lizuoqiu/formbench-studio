@@ -51,3 +51,18 @@ test('AI requirement revisions preserve their previous baseline and do not repea
  assert.equal(state.requirementRevisions[0].previous[1],'AI-added storage stand');assert.deepEqual(state.selection.parts,['unchanged']);
  applyRepairRequirements(state,{attempt:9,requirements:[]});assert.deepEqual(state.selection.requirements,repair.requirements);
 });
+
+test('assembly alignment receives the signed brief and selected route without discarded interview turns',async()=>{
+ const {draft,state}=fixture(),intake={version:1,requirements:[{id:'keep-fit',text:'装配尺寸符合电机实物。'}],routes:[{id:'parts'}]};
+ state.selection={requirementPlan:[{requirementId:'keep-fit',routeIds:['parts'],partIndices:[0]}]};
+ const ctx={prompt:'UNRELATED_PROMPT',history:[{role:'assistant',text:'DISCARDED_TURN'},{role:'user',text:'OLDER_REPLY'}],intake};
+ await reconcilePartModels(draft,{...options(state),ctx},{
+  revise:async(base,request)=>{
+   const parsed=JSON.parse(request.input);
+   assert.deepEqual(parsed.intake,intake);assert.deepEqual(parsed.requirementPlan,state.selection.requirementPlan);
+   assert.doesNotMatch(request.input,/UNRELATED_PROMPT|DISCARDED_TURN|OLDER_REPLY/);
+   const value=structuredClone(base);value.parts[0].sizeMm=[12,20,30];value.cadPlan.bodies.forEach(b=>b.features[0].sizeMm=[12,20,30]);
+   return {value,revision:{operations:[]}};
+  },source:async()=>{},reconstruct:async()=>{}
+ });
+});

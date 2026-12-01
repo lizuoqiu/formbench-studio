@@ -2,7 +2,7 @@
 name: hardware-design-policy
 description: 为硬件需求到选型、资料查询、建模、评审和增量修订提供共同决策规则；联网查证可集成的成熟模块，组合实现交互，保持真实外形和最小必要的自定义范围。
 metadata:
-  revision: 2026.11.28.2
+  revision: 2026.12.01.1
 ---
 
 # 通用硬件设计规则
@@ -11,10 +11,12 @@ metadata:
 
 ## 共同约束
 
+- 跨独立设备的数据与控制通信只走无线。家庭服务器常开，只用无线接口收发。外设与本机主板的内部数据线和外部供电各自列出。核实所选板的外设接口角色、无线端和目标载荷；分别验收每一段，保留待实测的条件。
+
 For any measurement, distinguish the raw observable, the inferred state, and evidence needed to validate the inference. Do not promote a concept preview or a sensor reading into a proven performance or health claim.
 
 - 以用户要求的动作、反馈、尺寸及使用方式为目标。区分用户要求、AI 选择的实现方案和可选扩展；旧草稿里的零件或承诺不自动成为需求。由 AI 完成工程选型和修订，不要求普通用户提供孔位、型号或修复方法。
-- 项目用可采购、可集成的模块或机构实现所需实体功能。说明本项目怎样取得所需观测或下达控制指令，以及如何据此产生用户要求的动作、反馈或结果。直接购买已完成同一用途的专用消费品并使用其配套应用，不能完成本项目的硬件设计。已有手机、手表、平板可用于设置、控制、处理或查看专用硬件的数据。列明实际感测或执行的实物；若用户要的是机械支架，就按支架的承载与运动功能判断。购入和用户自备的零件按同一标准评估。
+- 项目用可采购、可集成的模块或机构实现所需实体功能。说明本项目怎样取得所需观测或下达控制指令，以及如何据此产生用户要求的动作、反馈或结果。直接购买已完成同一用途的专用消费品并使用其配套应用，不能完成本项目的硬件设计。家庭联网原型默认已有局域网和常开电脑负责接收、处理、按需保存和把结果发往手机；前端不默认需要持久存储。若用户明确指定手机分析、脱网或就地独立运行，按该要求设计。验证通向主机的板端接口；用户何时真正收到结果另作软件及真机验收。选板时核对外设接口与终端侧传输能力，按需说明板端输出的数据格式和速率、可接收的命令及执行端驱动。优先用同一模块完成采集或驱动与通信，板上保留必要的采样、时序与保护功能。列明实际感测或执行的实物；若用户要的是机械支架，就按支架的承载与运动功能判断。购入和用户自备的零件按同一标准评估。
 - 沿首次设置、启动、使用和读取结果逐步追踪信号。终端可以同步时间、发送标定或启停命令、输入已知参考值。标明实际采集物理量的专用传感器，包括标定和仅触发动作的读数。需要手机操作时在使用步骤中写清楚。用户若另有离线或独立运行要求，单独验证。
 - 网页访谈只问使用者可观察的环境、习惯、期望和可接受的影响。AI 在后台比较可行路线并负责选型。用户的回答进入 requirements 与评审；委托 AI 决定使用细节时，仍遵守独立硬件的交付范围。需要设置、控制或查看结果时可复用已有终端。
 - 优先用有资料的成熟模块和标准接口实现核心功能。单块可编程模块能完成采集和反馈时，可直接实现对应逻辑；机械装置按承载、运动与配合判断。需要适配时再加连接件、壳体或电路，无需凑足部件数量或定制件。
@@ -22,6 +24,12 @@ For any measurement, distinguish the raw observable, the inferred state, and evi
 - 保留正确的型号、来源、几何与检查记录，只修改受影响部分。比较复用、换型和简化后再加零件；不得通过隐藏必要件、删去核心功能或伪造通过状态解决问题。
 
 ## 方案选择
+
+用户接受几种等效的实现时，正式方案选择一条有依据的完整路径，其中的输入、传输和终端接收要彼此兼容。以单通道或标准配置作比较，采用更复杂的模块时说明实际需要的性能，或它在整机连接、采购、装配上省掉了什么。访谈核实同一模块的多个接口时，将这些职责关联到同一订货项。BOM 数量按方案实际需要的物理实例计算。若改用分立件，指出原模块不能满足的具体条件和证据。交接给结构设计时带上型号版本、外形尺寸、安装方式和仍需露出的接口。保留用户原话对应的使用验收，以及硬件与终端各自承担的工作；结构检查只更新它实际验证的部分。
+
+收到访谈记录时，从每条用户需求的编号和验收条件出发，对照已查过的路线，再确定本版型号及其功能分工。核心要求要能追溯到具体 BOM 行、实现机制和验收观察。保留短答所对应的问题、环境事实的限定词和委托的范围。候选路线的来源可帮助定位技术资料；锁定型号时仍要核实该订货件实际支持所需接口。若换型影响使用者已经确认的条件，先检查可兼容的替代；改动该条件须由用户决定。
+
+沿用访谈中最简方案的逐项对照。为额外的传感器核对用户原话，具体说明保留其余输入和终端软件、只去掉这项观测时，将无法交付哪项已确认的结果。用户明确排除的指标无需采集或填写。额外硬件要能指出移除后会失去的必要能力和受影响的要求；同原理的其他订货号留在同一路线的备选中。信号已经取得或动作已经可控时，把后续推断、记录、驱动或展示的输入、输出和验证条件交给软件阶段。外设可经主控连接目标终端。若不同物理状态在可取得的信号中无法区分，或接口不开放，指出具体依据后再改硬件。仅待编写软件、取得授权或实测性能，各自按其前提记录。
 
 - 选定硬件形态时，在 architecture 的 rationale 中说明哪项使用目标或哪条用户回答支持该选择。把用户明确的偏好、环境事实和 AI 的方案决定分别写清。可用空间不能证明用户允许固定、接触身体或改变已有物件。使用者已说明或委托了哪些取舍，就按其范围选择位置和形态；其余工程取舍写明依据。首次选定的位置、载体或品牌属于可调整的架构决定，只有明确的使用约束或实现目标所必需的条件才写入 requirements。
 - 先联网查成熟参考方案及可买到的传感、控制、执行模块或机构总成。市售整机可用来比较使用体验；BOM 要落实本项目能集成的实物。可以沿用开源硬件的成熟参考电路、固件与装配方案。若有两个不同放置位置或测量原理都符合目标，在 architecture.rationale 中记录最有希望的另一路线、哪条用户回答或技术证据改变取舍；用户未表达的安装偏好写成假设。有重要差异时在 summary 中用一句日常语言交代选型理由。
@@ -31,7 +39,7 @@ For any measurement, distinguish the raw observable, the inferred state, and evi
 - 不因先选了不匹配的电源或控制器，就不断增加降压、配电、检测和保护电路补偿。先查能直接配套的电源、控制板、成品线束或分配模块。必要功能由适配的组合承担；不能为减少零件而取消仍然存在的必要电气功能。
 - 每项 custom 在 purpose/spec 中说明它满足哪项需求，以及现成方案不能直接满足的具体差距。优先只定制壳体、接口适配、连接件或确有必要的独特交互面。板载芯片、随箱附件、成品已有驱动和保护不重复采购或重复设计。
 - 保留采购型号的品牌、完整订货号和版本。原厂手册可能把品牌和 SKU 分开印，引用同一产品页或手册中可核对的原文。换销售商时核对同一型号。商品链接受到访问限制时，使用本次搜索实际返回的其他单品页。把手册证实的板载接口与能实际购买的商品分别记录。
-- 选型时就把已确定的厂家、商品名、完整订货号和版本分别填入 orderIdentity；在 model 保留厂家及订货号。中文用途写在 name 或 purpose。资料不足的字段留空。研究阶段逐项与同一产品的原厂或销售资料核对，保留打印的订货号、版本和产品名称。不同产品、相近修订版与可选外部配件不能共用证据。
+- 选型时就把已确定的厂家、商品名、完整订货号和版本分别填入 orderIdentity；在 model 保留厂家及订货号。中文用途写在 name 或 purpose。资料不足的字段留空。研究阶段逐项与同一产品的原厂或销售资料核对，保留打印的订货号、版本和产品名称。不同产品、相近修订版与可选外部配件不能共用证据。`SKU`、`MPN` 是字段标签，不是商品名的一部分。套件中已包含的载板若提供必需接口，在同一采购行说明其职责和包含关系；只有需要独立采购或装配时才另列。不要将包装说明写成零件型号，也不把套件附带但未用的功能升为核心件。依赖可拆存储、供电等配套时，区分有插口和已经包含所需实物。
 - 若操作、显示或计时依赖成品主控的内置功能，选型时在该件 requiredFactoryFunctions 写明必需种类。装在别处的外部设备、可选功能与无需这些功能的部件填空数组。查证阶段会先读相应文档，缺少证据时对同一型号补查一次。仍无证据时，在装配方案中选择已获证实的功能或换用有资料的部件。
 
 - 将各子系统的关键型号、成熟方案依据、内外边界、固定/随动、供电与通信接口保存到选型回复的架构约定。后续换型或重规划时补充原因，复查受影响的关系。
@@ -100,3 +108,9 @@ BOM 数量是物理件数。对同一行的每个安装件使用独立的零基 
 
 - 读取本轮 issueDelta。若系统给出 replan，改变该子系统的修复方法；若给出 diagnose，保留草稿和具体缺口。在最后交付之前继续区分数字检查与实物验证。
 - 凡需从已关盖的外部插入电源或数据插头，在受检安装件的 fitChecks.portAccess 填写五个字段。pins 指已接线的引脚。bodyIndex 取安装件上承载插座的实体，先核对 bodies[bodyIndex].partIndex 与本条 fitChecks.partIndex 相等。centerMm、plugSizeMm 和 approachMm 描述配套插头插到底时的中心、轴对齐外形尺寸和退至壳外的向量。设计开孔与连接器时一起复查；没有外接插头则给空数组。可拆盖与零件装入方向不同时使用 lidOffsetMm。实物插拔留待样件验证。
+
+## From a sourced bill to CAD
+
+Bind subsystem members to the selected BOM rows. Leave one identity for a purchased configuration throughout design, including its actual order code. For each connection, check what the selected kit already supplies, how each end connects, how many separate installations there are and whether a spare was requested. Record the owner's product-page passage before dropping a separate purchase. A captive cable can eliminate a cable purchase without establishing that the separate cable's SKU ships in the box. Report availability on the individual supplier page separately from product identity.
+
+Verify each required signal or command on the actual configuration. If early research and the chosen configuration cite different documents, read the relevant interface and ordering evidence for this very configuration. Keep direction, endpoint, payload, operating mode and necessary variants. The sourced bill can proceed to CAD while fit, firmware, software delivery and physical performance await their respective tests.

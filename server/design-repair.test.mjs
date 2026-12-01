@@ -79,3 +79,20 @@ test('a quoted implementation suggested by the AI is corrected before reselectio
    requirementBasis:{userQuotes:[ctx.history[1].text,explicit],implementationAssumptions:['当前品牌型号']}})}]}]}),new AbortController().signal);
  assert.ok(result.reselectModules.userQuotes.includes(explicit));
 });
+
+test('canonical repair reads only the linked user evidence for the failed criterion and keeps the selected architecture separate',async()=>{
+ const state=makeState(delivery('complete-product'));
+ const wireCtx={...ctx,history:[...ctx.history,{role:'user',text:'IRRELEVANT_REPAIR_TURN'}],
+  intake:{version:1,requirements:[{id:'export',sourceIds:['turn:1'],kind:'constraint',text:'允许导出每次离床的时间。',acceptance:'能够获取逐条可读时间戳。'}],routes:[]}};
+ state.selection.requirementPlan=[{requirementId:'export',partIndices:[0],routeIds:[]}];
+ state.rounds[0].review.requirementAcceptance=[{requirementId:'export',designStatus:'needs-repair'}];
+ const repair=await planRepair(wireCtx,state,env,async(_url,options)=>{
+  const {input}=JSON.parse(options.body),data=JSON.parse(input);
+  assert.deepEqual(data.intake,wireCtx.intake);assert.deepEqual(data.requirementPlan,state.selection.requirementPlan);
+  assert.deepEqual(data.requirementEvidence,[{id:'turn:1',text:ctx.history[1].text}]);
+  assert.equal(data.conversation,undefined);assert.equal(data.userStatements,undefined);assert.equal(data.goal,undefined);
+  assert.ok(!input.includes(ctx.history[0].text)&&!input.includes('IRRELEVANT_REPAIR_TURN')&&!input.includes(ctx.prompt));
+  return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(previousPlan)}]}]});
+ },new AbortController().signal);
+ assert.deepEqual(repair.requirementBasis.userQuotes,[ctx.history[1].text]);
+});

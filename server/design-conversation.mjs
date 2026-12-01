@@ -1,3 +1,4 @@
+import {readIntakeRecord,readRevisionIntake} from './intake-record.mjs';
 import {deviceMotionTypes,validMotionRequirements} from './design-architecture.mjs';
 import {MAX_DESIGN_PARTS,validateCadPlan} from '../cad-plan.js';
 import {validateInteraction} from '../interaction-model.js';
@@ -99,7 +100,12 @@ export async function readDesignPayload(request){
  try{return {input:JSON.parse(text),text};}catch{throw new DesignInputError('设计请求需要有效的 JSON。');}
 }
 
-export async function readDesignRequest(request){
+export function designHistory(conversation){
+ return conversation.map(({role,text,topic,delegated})=>({role,text:text.trim(),
+  ...(role==='assistant'&&['outcome','use'].includes(topic)?{topic}:{}),
+  ...(role==='user'&&delegated===true?{delegated:true}:{})}));
+}
+export async function readDesignRequest(request,env={}){
  const {input:body}=await readDesignPayload(request);
  if(!isObject(body)||!nonempty(body.prompt,10000))throw new DesignInputError('设计说明须在 1–10000 字之间。');
  const {prompt,action='generate',conversation=[],discussionStart=0}=body;
@@ -107,15 +113,23 @@ export async function readDesignRequest(request){
  if(!Array.isArray(conversation)||conversation.length>200||!conversation.every(turn=>
    isObject(turn)&&['user','assistant'].includes(turn.role)&&nonempty(turn.text,10000)))
   throw new DesignInputError('讨论记录须包含有效的用户或设计师发言。');
- const history=conversation.map(({role,text,topic,delegated})=>({role,text:text.trim(),
-   ...(role==='assistant'&&['outcome','use'].includes(topic)?{topic}:{}),
-   ...(role==='user'&&delegated===true?{delegated:true}:{})}));
+ const history=designHistory(conversation);
  if(history.reduce((total,turn)=>total+turn.text.length,0)>100_000)
   throw new DesignInputError('讨论记录超过本次请求上限。',413);
  if(!Number.isInteger(discussionStart)||discussionStart<0||discussionStart>history.length)
   throw new DesignInputError('本轮讨论的起始位置无效。');
  const priorMinimum=body.baseDesign?.generation?.designReview?.motion?.required;
- return {action,prompt:prompt.trim(),history,discussionStart,...(validMotionRequirements(priorMinimum)?{previousMotionRequirements:priorMinimum}:{}),images:readImages(body.images),repairCandidate:readRepairCandidate(body.repairCandidate),baseDesign:body.baseDesign==null?null:previousDesign(body.baseDesign)};
+ const ctx={action,prompt:prompt.trim(),history,discussionStart,...(validMotionRequirements(priorMinimum)?{previousMotionRequirements:priorMinimum}:{}),images:readImages(body.images),repairCandidate:readRepairCandidate(body.repairCandidate),baseDesign:body.baseDesign==null?null:previousDesign(body.baseDesign)};
+ if(body.revisionIntake!=null){
+  if(body.intake!=null)throw new DesignInputError('一次只能提交一份当前讨论记录。',409);
+  try{ctx.intake=await readRevisionIntake(body.revisionIntake,ctx,env);}
+  catch(error){throw new DesignInputError(error.message,error.status||400);}
+  ctx.revisingIntake=true;
+ }else if(body.intake!=null){
+  try{ctx.intake=await readIntakeRecord(body.intake,ctx,env);}
+  catch(error){throw new DesignInputError(error.message,error.status||400);}
+ }
+ return ctx;
 }
 
 export function pendingDesignQuestion({history,discussionStart}){

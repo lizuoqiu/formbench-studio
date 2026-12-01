@@ -30,8 +30,8 @@ function shortlist(value){
 }
 function mechanicalInput(ctx,inherited){
  const prior=ctx.baseDesign;
- return {requirement:ctx.prompt,previousMotionRequirements:ctx.previousMotionRequirements,
-  ...(prior?.cadPlan?{previousMotion:{deviceMotion:prior.deviceMotion,jointParents:(prior.cadPlan.joints||[]).map(j=>j.parentIndex),linearAxes:prior.cadPlan.motions?.length||0}}:{}),feedback:ctx.history.filter(t=>t.role==='user').map(t=>t.text),
+ return {...(ctx.intake?{intake:ctx.intake,selectedModels:ctx.selectedModels}:{requirement:ctx.prompt,feedback:ctx.history.filter(t=>t.role==='user').map(t=>t.text)}),previousMotionRequirements:ctx.previousMotionRequirements,
+  ...(prior?.cadPlan?{previousMotion:{deviceMotion:prior.deviceMotion,jointParents:(prior.cadPlan.joints||[]).map(j=>j.parentIndex),linearAxes:prior.cadPlan.motions?.length||0}}:{}),
   ...((ctx.repairCandidate?.design||ctx.baseDesign)?{previousParts:(ctx.repairCandidate?.design||ctx.baseDesign).parts.map(p=>({name:p.name,model:p.model,spec:p.spec,modelId:p.modelId,
    ...(p.dimensionSourceUrl&&!p.modelId?{mechanicalData:inherited.some(r=>matchesModel(p,r))?'available':'recheck'}:{})}))}:{})};
 }
@@ -164,12 +164,14 @@ export async function sourceMechanicalEvidence(ctx,env,send,signal){
  let candidates=[],motionRequirements;
  const result=(fresh,status)=>({...combinedRecords(candidates,fresh,inherited,status),...(motionRequirements?{motionRequirements}:{})});
  try{
-  const choice=await call({instructions:shortlistInstructions+'\n'+motionRequirementsInstructions+' 对上一版标为 recheck 且仍需采购的具体型号，优先核对原厂机械资料；available 型号可留给已有资料。',input:JSON.stringify(mechanicalInput(ctx,inherited)),
+  const choice=await call({instructions:shortlistInstructions+(ctx.intake?'\n本轮选型已经完成，仅从 selectedModels 中为本版需核实机器尺寸、接口的型号查机械资料。依据 intake 中的正式条件与路线，保持既定选择。':'')+'\n'+motionRequirementsInstructions+' 对上一版标为 recheck 且仍需采购的具体型号，优先核对原厂机械资料；available 型号可留给已有资料。',input:JSON.stringify(mechanicalInput(ctx,inherited)),
    text:{format:{type:'json_schema',name:'mechanical_shortlist',strict:true,schema:shortlistSchema}},max_output_tokens:1600});
   const proposed=jsonText(choice);
   if(validMotionRequirements(proposed?.motionRequirements))motionRequirements=proposed.motionRequirements;
   if(!Array.isArray(proposed?.parts))return result([],'unavailable');
   candidates=shortlist(proposed);
+  if(ctx.intake)candidates=candidates.filter(proposal=>ctx.selectedModels?.some(part=>['purchase','provided','included'].includes(part.kind)&&
+   matchesModel(part,{...proposal,model:nameOf(proposal)})));
   if(!candidates.length)return result([],'no-candidates');
   const domains=[...new Set(candidates.map(p=>p.domain))];
   const search=await call({instructions:searchInstructions,input:JSON.stringify(candidates.map(({manufacturer,mpn})=>({manufacturer,mpn}))),

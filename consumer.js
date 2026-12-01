@@ -1,6 +1,7 @@
 import {userProgress} from './consumer-progress.js';
 import {mountQuestions} from './consumer-intake.js';
-import {discussDesign,generateDesign,loadCompletedDesignJob,findProducts,partSearchTerms,pickProduct,makeCart,serviceCapabilities,sampleDesign} from './consumer-service.js';
+import {citationUrl,discussDesign,cancelIntake,activeIntakeOwner,generateDesign,loadCompletedDesignJob,findProducts,partSearchTerms,pickProduct,makeCart,serviceCapabilities,sampleDesign} from './consumer-service.js';
+import {rememberSessionId,currentSessionId,savedIntake,beginIntakeTurn,updateIntakeTurn,forgetIntake} from './consumer-intake-session.js';
 import {backendNames,runSelection,selectionChoices,resolveRunSelection} from './consumer-run-selection.js';
 import {pendingDesignJob,forgetPendingDesignJob} from './consumer-jobs.js';
 import {mountConsumerAccount,saveConsumerProject,readConsumerProject} from './consumer-account.js';
@@ -46,10 +47,11 @@ function syncExampleUrl(example='',version=null){
 let iteration={version:1,conversation:[]}, draft=null;
 const entryPhotos=photoPicker($('#intent'),'new-design-images',()=>caps);
 let revisionPhotos=null;
-function readIteration(record){
+function readIteration(record,isSample){
   const value=record.iteration;
   const conversation=Array.isArray(value?.conversation)?value.conversation.filter(t=>['assistant','user'].includes(t?.role)&&typeof t.text==='string'&&t.text.trim()):[];
   return {version:Number.isSafeInteger(value?.version)&&value.version>0?value.version:1,conversation,
+    ...(!isSample&&value?.revisionIntake&&typeof value.revisionIntake==='object'&&!Array.isArray(value.revisionIntake)?{revisionIntake:value.revisionIntake}:{}),
     ...(Number.isInteger(value?.imageCount)&&value.imageCount>0&&value.imageCount<=3?{imageCount:value.imageCount}:{}),
     ...(typeof value?.previousId==='string'?{previousId:value.previousId}:{}),
     ...iterationSelection(value)};
@@ -138,7 +140,7 @@ function capabilityHint(){
  badge.textContent=badge.hidden?'':generationLabel(selectedRun);
  $('#generate').disabled=local?false:!!result.error||!caps.ai;
  $('#generate').textContent=local?'在本机生成':'生成设计';
- notice('#entry-notice',local?'生成新方案将在本机工作台继续。':result.error||(!caps.ai?'此设备还没有接好设计服务，可以先查看示例。':''));
+ notice('#entry-notice',local?'生成新方案将在本机工作台继续。':result.error||(!caps.ai?'此设备还没有接好设计服务，可以先查看示例。':caps.intakeResume==='unavailable'?'此服务无法在断线后自动恢复需求讨论。':''));
 }
 providerSelect.addEventListener('change',()=>{
  selectedRun={provider:providerSelect.value};capabilityHint();
@@ -155,7 +157,10 @@ window.addEventListener('hashchange',()=>{
  if(!['provider','model','effort'].some(k=>link.has(k)))return;
  selectedRun=runSelection(Object.fromEntries(link));capabilityHint();
 });
-const capabilitiesReady=serviceCapabilities().then(v=>{caps=v||{};entryPhotos.refresh();revisionPhotos?.refresh();if(!entry.hidden)capabilityHint();else if($('#buy')){rows.forEach((_,i)=>refreshRow(i));syncCart()}}).catch(()=>{});
+function refreshCapabilities(){
+  return serviceCapabilities().then(v=>{caps=v||{};entryPhotos.refresh();revisionPhotos?.refresh();if(!entry.hidden)capabilityHint();else if($('#buy')){rows.forEach((_,i)=>refreshRow(i));syncCart()}}).catch(()=>{});
+}
+const capabilitiesReady=refreshCapabilities();
 function showEntry(){stopDraft();clearIntakeRoute();selectedRun=runSelection();entryPhotos.clear();revisionPhotos=null;syncExampleUrl();progress();projectId=null;projectPrompt='';design=null;sharedProject=null;savedCadUrl=null;copyOrigin=null;generation++;cartVersion++;cartBusy=false;cadDispose?.();cadDispose=null;entry.hidden=false;project.hidden=true;project.replaceChildren();$('#back').hidden=true;$('#generate').disabled=false;$('#generate').textContent='生成设计';$('#sample').disabled=false;notice('#entry-notice');capabilityHint();window.scrollTo(0,0);$('#wish').focus()}
 $('#back').onclick=()=>{showEntry();$('#wish').value=''};
 function progress(phase){
@@ -180,6 +185,7 @@ function provenance(d){
 function attachDraftJob(state,id){
   if(!id||state.jobId===id)return;
   state.jobId=id;
+  releaseIntake(state);
   // A reload follows this draft, including a revision started from an example or job link.
   clearIntakeRoute();
   if(state.mode==='revision')syncExampleUrl();
@@ -205,9 +211,23 @@ function setDraftBusy(state,phase=''){
     $('#revision-status').textContent=typeof phase==='object'?userProgress(phase).title:{discuss:'正在阅读你的修改意见…',request:'正在更新零件与 CAD 方案…',response:'已收到新版方案。'}[phase]||'';
   }
 }
+function releaseIntake(state){
+  if(state.turn&&state.scope)forgetIntake(state.turn).catch(()=>{});
+  state.turn=null;
+}
 function stopDraft(){
   if(!draft)return;
   const state=draft;draft=null;state.controller.abort();
+  if(state.discussPosted&&state.turn&&state.serviceScope){
+    const body=state.turn.body;
+    verifyIntakeOwner(state).then(()=>cancelIntake(body)).catch(()=>{
+      if(draft)return;
+      const message='尚未确认服务端已停止本轮讨论。';
+      if(state.mode==='revision'&&$('#revision-status'))$('#revision-status').textContent=message;
+      else notice('#entry-notice',message);
+    });
+  }
+  releaseIntake(state);
   if(state.jobId)forgetPendingDesignJob(state.jobId);
   state.panel.replaceChildren();setDraftBusy(state);
 }
@@ -221,8 +241,12 @@ function renderDiscussion(state,error=''){
     panel.querySelector('#cancel-discussion').onclick=stopDraft;
     return;
   }
-  const retry=()=>requestDraft(state,state.jobId?'retry':state.lastAction);
+  const retry=()=>requestDraft(state,state.jobId?'retry':state.lastAction,true);
   const retryButton='<button type="button" class="small-button" id="retry-discussion">重试</button>';
+  if(state.generationUnknown){
+    panel.innerHTML='<div class="discussion-card"><p role="alert">此前已开始生成，暂未收到任务编号。请到「我的项目」查看结果。</p><button type="button" class="discussion-link" id="close-stopped">返回编辑</button></div>';
+    panel.querySelector('#close-stopped').onclick=stopDraft;return;
+  }
   if(['providers-exhausted','codex-quota','api-billing','independent-hardware'].includes(state.stopReason)){
     const canResume=state.jobId&&state.stopReason!=='independent-hardware';
     panel.innerHTML=`<div class="discussion-card"><b>生成已停止</b><p role="alert">${esc(error)}</p><div class="discussion-controls">${reviewLink}${canResume?retryButton:''}<button type="button" class="discussion-link" id="close-stopped">返回编辑</button></div></div>`;
@@ -248,15 +272,88 @@ function renderDiscussion(state,error=''){
       }
       state.question=null;requestDraft(state,'discuss');
     },stopDraft);
+    card.insertAdjacentHTML('beforeend',intakeOutcomeDetails(state.intake));
     return;
   }
-  const skip=state.lastAction==='discuss'?'<button type="button" id="skip-discussion" class="discussion-link">按现有需求开始</button>':'';
-  panel.innerHTML=`<div class="discussion-card">${error?`<p role="alert" class="discussion-error">${esc(error)}</p>`:''}<div class="discussion-controls">${reviewLink}${retryButton}${skip}${cancel}</div></div>`;
+  if(state.unresolved){
+    panel.innerHTML=`<div class="discussion-card"><h3>暂未找到可行方案</h3><p>${esc(state.unresolved)}</p>${intakeOutcomeDetails(state.intake)}${error?`<p role="alert">${esc(error)}</p>`:''}<div class="discussion-controls"><button type="button" class="small-button" id="retry-discussion">重新查找</button><button type="button" class="discussion-link" id="edit-intake">返回编辑</button></div></div>`;
+    panel.querySelector('#retry-discussion').onclick=retry;
+    panel.querySelector('#edit-intake').onclick=()=>{stopDraft();$(state.mode==='revision'?'#revision-prompt':'#wish')?.focus()};
+    return;
+  }
+  panel.innerHTML=`<div class="discussion-card">${error?`<p role="alert" class="discussion-error">${esc(error)}</p>`:''}<div class="discussion-controls">${reviewLink}${retryButton}${cancel}</div></div>`;
   panel.querySelector('#cancel-discussion').onclick=stopDraft;
-  if(skip)panel.querySelector('#skip-discussion').onclick=()=>requestDraft(state,'generate');
   panel.querySelector('#retry-discussion').onclick=retry;
 }
-async function requestDraft(state,action){
+function intakeScope(owner=caps.intakeResume==='durable'?caps.intakeResumeOwner:null){
+  return owner?JSON.stringify([new URL('./api/design',location.href).href,owner]):null;
+}
+async function verifyIntakeOwner(state,signal){
+  if(intakeScope(await activeIntakeOwner(signal))!==state.serviceScope){
+    throw Object.assign(Error('当前连接或账号已更改，请重新打开工作台。'),{actionRequired:'intake-owner-changed'});
+  }
+}
+async function moveTurn(state,change){
+  const next=state.scope?await updateIntakeTurn(state.turn,change):change(state.turn);
+  state.controller.signal.throwIfAborted();
+  if(!next)throw Error('这轮讨论已在另一页面继续。请刷新查看最新进度。');
+  state.turn=next;
+}
+const maxDiscussAttempts=3;
+async function discussTurn(state,context,manual){
+  const signal=state.controller.signal,old=state.turn;
+  if(!old||old.phase==='ask'||old.phase==='unresolved'){
+    state.discussPosted=false;
+    const turn=crypto.randomUUID();
+    const body=structuredClone({...context,...(state.revisionIntake?{revisionIntake:state.revisionIntake}:{}),intakeSessionId:state.sessionId,
+      intakeTurnId:turn,...(state.owner?{intakeOwner:state.owner}:{}),action:'discuss'});
+    state.turn={body,turn,scope:state.scope,phase:'pending',attempts:0,version:state.version,previousId:state.previousId,baseRecord:state.baseRecord};
+    if(state.scope){
+      let saved;
+      try{saved=await beginIntakeTurn(state.turn,old?.turn);}
+      catch{state.scope=null;state.resumeWarning='此浏览器暂时无法保存讨论进度。';}
+      signal.throwIfAborted();
+      if(state.scope&&!saved)throw Error('这轮讨论已在另一页面继续。');
+      if(saved)rememberSessionId(state.sessionId);
+    }
+  }else if(manual){
+    await moveTurn(state,r=>r.phase==='paused'||(r.phase==='pending'&&r.attempts>=maxDiscussAttempts)?{...r,phase:'pending',attempts:0,error:undefined,stopReason:undefined}:r);
+  }
+  for(;;){
+    signal.throwIfAborted();
+    if(state.turn.phase!=='pending'||state.turn.attempts>=maxDiscussAttempts)throw Error('自动重连已结束。可以手动重试本轮讨论。');
+    await moveTurn(state,r=>r.phase==='pending'&&r.attempts<maxDiscussAttempts?{...r,attempts:r.attempts+1}:undefined);
+    let decision;
+    try{
+      if(state.serviceScope)await verifyIntakeOwner(state,signal);
+      signal.throwIfAborted();
+      state.discussPosted=true;decision=await discussDesign(state.turn.body,signal);
+    }
+    catch(error){
+      signal.throwIfAborted();
+      const transient=!error.actionRequired&&error.retryable!==false&&
+        (['TypeError','TimeoutError'].includes(error.name)||[408,504,522,524].includes(error.status));
+      if(state.scope&&transient&&state.turn.attempts<maxDiscussAttempts){
+        const message='连接中断，正在恢复本轮讨论…';
+        if(state.mode==='new')$('#build-hint').textContent=message;else $('#revision-status').textContent=message;
+        await new Promise(resolve=>setTimeout(resolve,400*state.turn.attempts));continue;
+      }
+      const message=[error.message,transient&&(state.resumeWarning||(!state.scope?'此服务无法自动恢复讨论，请手动重试。':''))].filter(Boolean).join(' ');
+      await moveTurn(state,r=>r.phase==='pending'?{...r,phase:'paused',error:message,stopReason:error.actionRequired}:undefined);
+      throw Object.assign(Error(message),{actionRequired:error.actionRequired});
+    }
+    signal.throwIfAborted();
+    if(['ask','unresolved'].includes(decision.decision)){
+      await moveTurn(state,r=>r.phase==='pending'?{...r,phase:decision.decision,decision}:undefined);
+    }else{
+      // Claim the generation handoff before making its non-idempotent POST.
+      await moveTurn(state,r=>r.phase==='pending'?{...r,phase:'generating'}:undefined);
+      state.discussPosted=false;
+    }
+    return decision;
+  }
+}
+async function requestDraft(state,action,manual=false){
   if(draft!==state||state.busy)return;
   state.busy=true;state.lastAction=action;
   const signal=state.controller.signal;
@@ -264,29 +361,42 @@ async function requestDraft(state,action){
   try{
     state.images??=await state.photoInput?.selected()??[];
     if(draft!==state)return;
-    const context={...runSelection(state),prompt:state.prompt,conversation:state.conversation,discussionStart:state.discussionStart,...(state.baseDesign?{baseDesign:state.baseDesign}:{}),...(state.images.length?{images:state.images}:{}),...(state.repairCandidate&&!state.jobId?{repairCandidate:state.repairCandidate}:{})};
-    let d;
+    const context={...runSelection(state),prompt:state.prompt,conversation:state.conversation,discussionStart:state.discussionStart,...(state.intake?{intake:state.intake}:{}),...(state.baseDesign?{baseDesign:state.baseDesign}:{}),...(state.images.length?{images:state.images}:{}),...(state.repairCandidate&&!state.jobId?{repairCandidate:state.repairCandidate}:{})};
+    let d,revisionIntake;
     if(action==='discuss'){
-      const decision=await discussDesign(context,signal);
+      const decision=await discussTurn(state,context,manual);
       if(draft!==state)return;
+      delete state.revisionIntake;
+      state.intake=decision.intake;
+      state.unresolved=decision.decision==='unresolved'?decision.message:null;
+      if(state.unresolved){
+        state.busy=false;setDraftBusy(state);renderDiscussion(state);return;
+      }
       if(decision.decision==='ask'){
         state.question=decision;
         state.busy=false;setDraftBusy(state);renderDiscussion(state);return;
       }
       d=decision.design;
+      revisionIntake=decision.revisionIntake;
     }
     if(!d){
       state.lastAction='generate';
-      d=await generateDesign(state.prompt,{context,signal,iterative:caps.designJobs||!!state.jobId,resumeJobId:state.jobId,retry:action==='retry',versionContext:{version:state.version,previousId:state.previousId},onProgress:phase=>{if(draft===state)setDraftBusy(state,phase)}});
+      d=await generateDesign(state.prompt,{context:{...context,intake:state.intake},signal,iterative:caps.designJobs||!!state.jobId,resumeJobId:state.jobId,retry:action==='retry',
+        versionContext:{version:state.version,previousId:state.previousId,...(state.scope?{intakeScope:state.scope,intakeSessionId:state.sessionId}:{})},onRevisionIntake:value=>{revisionIntake=value;},
+        onProgress:phase=>{if(draft===state)setDraftBusy(state,phase)}});
     }
     if(draft!==state)return;
-    const next={version:state.version,conversation:state.conversation,...iterationSelection(state),...(state.images.length?{imageCount:state.images.length}:{}),...(state.previousId?{previousId:state.previousId}:{})};
+    const next={version:state.version,conversation:state.conversation,...iterationSelection(state),...(revisionIntake?{revisionIntake}:{}),
+      ...(state.images.length?{imageCount:state.images.length}:{}),...(state.previousId?{previousId:state.previousId}:{})};
     if(state.previousId&&sample)remember();
+    releaseIntake(state);
     await showProject(d,false,{prompt:state.prompt,iteration:next,...(d.generation?.cadUrl?{savedCadUrl:new URL(d.generation.cadUrl,location.origin).href}:{})},state.images);
   }catch(error){
     if(draft!==state)return;
     attachDraftJob(state,error?.jobId);
     if(error?.jobId||error?.repairCandidate){state.repairCandidate=error.repairCandidate;state.question=null;}
+    if(state.scope&&state.turn?.phase==='generating'&&!state.jobId&&!error.repairCandidate&&!error.actionRequired
+      &&(error.name==='TypeError'||[408,502,503,504].includes(error.status)))state.generationUnknown=true;
     state.stopReason=error?.actionRequired;state.busy=false;setDraftBusy(state);renderDiscussion(state,error?.message||'设计服务暂时无法连接。');
   }
 }
@@ -302,7 +412,11 @@ function startDraft(mode,prompt,feedback=''){
     if(revision)$('#revision-status').textContent=error;else notice('#entry-notice',error);
     return;
   }
+  clearIntakeRoute();
   const state={mode,prompt,...iterationSelection(request),conversation,discussionStart,photoInput:revision?revisionPhotos:entryPhotos,version:revision?iteration.version+1:1,
+    sessionId:crypto.randomUUID(),scope:intakeScope(),serviceScope:intakeScope(),owner:caps.intakeResume==='durable'?caps.intakeResumeOwner:null,
+    ...(revision?{baseRecord:{id:projectId,prompt:projectPrompt,iteration,exampleAsset,savedCadUrl,copyOrigin,isSample:sample}}:{}),
+    ...(revision&&iteration.revisionIntake?{revisionIntake:iteration.revisionIntake}:{}),
     baseDesign:revision?structuredClone({...design,summary:design.summary||design.name,steps:Array.isArray(design.steps)?design.steps:[]}):null,previousId:revision?projectId:null,
     controller:new AbortController(),panel:$(revision?'#revision-conversation':'#entry-conversation')};
   draft=state;requestDraft(state,'discuss');
@@ -361,9 +475,9 @@ async function openCompletedJob(id){
   stopDraft();const run=++generation;
   notice('#entry-notice','正在打开设计…');
   try{
-    const {design:d,prompt,policy,model,effort}=await loadCompletedDesignJob(id);
+    const {design:d,prompt,policy,model,effort,revisionIntake,conversation}=await loadCompletedDesignJob(id);
     if(run!==generation)return;
-    await showProject(d,false,{id,prompt,iteration:{policy,model,effort},...(d.generation?.cadUrl?{savedCadUrl:new URL(d.generation.cadUrl,location.origin).href}:{})});
+    await showProject(d,false,{id,prompt,iteration:{policy,model,effort,revisionIntake,conversation},...(d.generation?.cadUrl?{savedCadUrl:new URL(d.generation.cadUrl,location.origin).href}:{})});
     const url=new URL(location.href);url.searchParams.set('job',id);history.replaceState(history.state,'',url);
     remember();notice('#entry-notice');
   }catch(error){if(run===generation)notice('#entry-notice',error.message);}
@@ -432,9 +546,196 @@ function projectDescription(text){
   return `<p class="project-summary">${esc(summary.slice(0,split))}${sentence<0?'…':''}</p>
     <details class="description-more"><summary>完整说明</summary><p>${esc(summary)}</p></details>`;
 }
+function requirementSource(source){
+  const url=citationUrl(source?.url);
+  return url?shopLink(url,source.title||new URL(url).hostname):'';
+}
+const evidenceLabels={
+  'design-definition':'零件清单','cad-definition':'CAD 结构','compiled-cad':'模型编译',
+  'nominal-assembly':'标称尺寸装配','documented-interface':'接口资料','identified-product':'产品型号',
+  'terminal-locations':'端子位置','simulated-interaction':'交互模拟','browser-preview':'浏览器运动预览'
+};
+function requirementEvidence(item){
+  if(!item||!Object.hasOwn(evidenceLabels,item.scope))return '';
+  const info=item.detail||{};
+  const values=[info.model,info.engine,info.interfaceQuote,...[info.pins,info.events,info.motions].filter(Array.isArray).flat()]
+    .filter(v=>typeof v==='string'&&v.trim());
+  if(item.scope==='cad-definition'&&Array.isArray(info.sizeMm)&&info.sizeMm.length===3&&info.sizeMm.every(v=>Number.isFinite(v)&&v>0)){
+    values.push(info.sizeMm.join(' × ')+' mm');
+  }
+  const link=requirementSource({url:info.sourceUrl||info.productUrl});
+  return `<li>${esc(evidenceLabels[item.scope])}${values.length?' · '+esc(values.join('、')):''}${link?' · '+link:''}</li>`;
+}
+const detailRows=value=>Array.isArray(value)?value.filter(item=>item&&typeof item==='object'):[];
+const detailLine=(label,value)=>typeof value==='string'&&value.trim()?`<p>${label} · ${esc(value)}</p>`:'';
+function citedRequirements(ids,names){
+  return Array.isArray(ids)?[...new Set(ids.map(id=>names.get(id)).filter(Boolean))].join('、'):'';
+}
+function componentList(label,components,names){
+  const entries=detailRows(components).filter(row=>typeof row.component==='string').map(row=>{
+    const origin=row.origin==='available'?'已有设备':row.origin==='new'?'新增硬件':'';
+    return `<li>${esc(row.component)}${origin?'（'+origin+'）':''}${detailLine('用途',row.contribution)}${detailLine('对应要求',citedRequirements(row.requirementIds,names))}</li>`;
+  }).join('');
+  return entries?`<h4>${label}</h4><ul>${entries}</ul>`:'';
+}
+function routeComparisons(routes,selected,names){
+  const statuses={covered:'可覆盖',gap:'尚有缺口',context:'使用条件'};
+  const supportingRoles={'standard-power':'标准供电','generic-control':'通用控制','generic-transport':'通用传输','existing-companion':'已有终端'};
+  const hasSelection=routes.some(route=>selected.has(route.id));
+  const entries=routes.filter(r=>typeof r.comparison?.baseline==='string').sort((a,b)=>Number(selected.has(b.id))-Number(selected.has(a.id))).map(route=>{
+    const c=route.comparison,old=c.withoutNewHardware;
+    const checks=detailRows(c.requirementChecks).filter(row=>names.has(row.requirementId)&&Object.hasOwn(statuses,row.status))
+      .map(row=>`<li>${esc(names.get(row.requirementId))} · ${statuses[row.status]}${detailLine('依据',row.reason)}</li>`).join('');
+    const support=detailRows(c.supportingItems).filter(item=>typeof item.name==='string'&&item.name.trim()&&Object.hasOwn(supportingRoles,item.role)).map(item=>
+      `<li>${esc(item.name)}（${supportingRoles[item.role]}）${detailLine('用途',item.purpose)}${detailLine('使用前提',item.condition)}</li>`).join('');
+    const status=selected.has(route.id)?'本版采用':hasSelection?'备选方案':'研究方案';
+    return `<li><strong>${esc(route.name)}</strong><p>${status}</p>${detailLine('工作原理',c.mechanism)}
+      ${detailLine('沿用已有设备',old?.plan)}${detailLine('仍需硬件解决',citedRequirements(old?.physicalGapIds,names))}${detailLine('判断依据',old?.reason)}
+      ${detailLine('最简方案',c.baseline)}${componentList('最简方案所需的硬件',c.baselineComponents,names)}
+      ${support?`<h4>配套条件</h4><ul>${support}</ul>`:''}
+      ${checks?`<ul>${checks}</ul>`:''}${componentList('需增加的硬件',c.additions,names)}</li>`;
+  }).join('');
+  return entries?`<details class="review-note"><summary>方案取舍</summary><ul>${entries}</ul></details>`:'';
+}
+const outcomeStatus={aligned:'设计与预期一致',conditional:'仍需满足条件','needs-choice':'需要确认使用偏好',misaligned:'与预期有差距'};
+const platformStatus={supported:'资料支持这种连接',conditional:'还需确认接收或控制条件',unsupported:'缺少可行的连接依据'};
+function roleAssessment(roles){
+  if(!roles)return '';
+  const labels={local:'设备本地完成',passive:'通过实体结构实现'};
+  const label=roles.status==='not-applicable'?labels[roles.mode]:platformStatus[roles.status];
+  return typeof label==='string'?detailLine(label,roles.reason):'';
+}
+const transferStatus={documented:'已有接口资料',conditional:'还需确认',insufficient:'资料不足'};
+
+function transferDetail(transfer){
+  const status=transfer.finalDesign?.status||transfer.confirmation;
+  if(!transfer.board||!transfer.terminal||!Object.hasOwn(transferStatus,status))return '';
+  const endpoints=transfer.direction==='to-terminal'?[transfer.board,transfer.terminal]:
+    transfer.direction==='from-terminal'?[transfer.terminal,transfer.board]:null;
+  if(!endpoints)return '';
+  const final=transfer.finalDesign;
+  const sources=detailRows(final?final.evidence:transfer.evidence).map(source=>{
+    if(final&&source.scope!=='documented-interface')return requirementEvidence(source);
+    const doc=final?source.detail:source;
+    const link=requirementSource({url:doc?.sourceUrl,title:final?doc?.model:doc?.component});
+    return link?`<li>${link}${detailLine('资料原文',doc?.interfaceQuote)}</li>`:'';
+  }).join('');
+  return `<li><strong>${esc(endpoints.join(' → '))}</strong> · ${transferStatus[status]}
+    ${detailLine('本版核对',transfer.finalDesign?.reason)}
+    ${detailLine('传递内容',transfer.payload)}${detailLine('需要支持',transfer.requiredCapability)}
+    ${sources?`<details><summary>${final?'查看本版核对依据':'查看接口资料'}</summary><ul>${sources}</ul></details>`:''}</li>`;
+}
+function pendingOutcomeChecks(checks){
+  const rows=[...new Set(checks.filter(check=>typeof check==='string'&&check.trim()))].map(check=>`<li>${esc(check)}</li>`).join('');
+  return rows?`<h4>还要实际验证</h4><ul>${rows}</ul>`:'';
+}
+function outcomeReview(review,requirements){
+  const result=review?.userOutcome,roles=review?.platformRoles;
+  if(!result||!Object.hasOwn(outcomeStatus,result.status))return '';
+  const criteria=detailRows(requirements).filter(r=>result.requirementIds?.includes(r.id)).map(r=>
+    `<li>${esc(r.text)}${r.acceptance&&r.acceptance!==r.text?detailLine('怎样检查',r.acceptance):''}</li>`).join('');
+  const transfers=detailRows(roles?.transfers).map(transferDetail).join('');
+  const pending=pendingOutcomeChecks([result,roles].flatMap(v=>Array.isArray(v?.pendingChecks)?v.pendingChecks:[]));
+  return `${criteria?`<ul>${criteria}</ul>`:''}${detailLine(outcomeStatus[result.status],result.reason)}
+    ${roleAssessment(roles)}
+    ${transfers?`<ul>${transfers}</ul>`:''}${pending||(result.execution==='not-tested'?'<p>实际效果待验证</p>':'')}`;
+}
+function intakeOutcomeDetails(intake,delivery,selected){
+  const requirements=intake?.requirements;
+  const routes=detailRows(intake?.routes);
+  const candidates=detailRows(delivery?.routeAssessments);
+  const entries=candidates.length?candidates.map(r=>({name:routes.find(route=>route.id===r.routeId)?.name,review:r})):
+    [...routes.filter(r=>!selected?.size||selected.has(r.id)),...detailRows(intake?.rejectedRoutes).filter(()=>!selected)]
+      .map(r=>({name:r.name,review:r.routeReview}));
+  let rows=entries.map(({name,review})=>{
+    const detail=outcomeReview(review,requirements);
+    return detail?`<li>${name?`<strong>${esc(name)}</strong>`:''}${detail}</li>`:'';
+  }).join('');
+  if(!rows&&!selected&&intake?.componentResearch){
+    rows=detailRows(requirements).filter(r=>['goal','constraint','preference'].includes(r.kind)&&r.text&&r.acceptance)
+      .map(r=>`<li><strong>${esc(r.text)}</strong>${detailLine('待验证',r.acceptance)}</li>`).join('');
+  }
+  return rows?`<details class="review-note outcome-review"><summary>预期效果与验证</summary><ul>${rows}</ul></details>`:'';
+}
+function finalOutcomeDetails(row,physical){
+  const outcome=row.userOutcome,roles=row.platformRoles,finalTransfers=detailRows(roles?.transfers);
+  const hasCurrentTransfer=r=>finalTransfers.some(t=>t.finalDesign&&t.transferId?.startsWith(r.routeId+'/'));
+  const notes=[
+    ...detailRows(outcome?.routeReviews).filter(r=>Object.hasOwn(outcomeStatus,r.status)).map(r=>detailLine(outcomeStatus[r.status],r.reason)),
+    ...detailRows(roles?.routeReviews).filter(r=>!hasCurrentTransfer(r)).map(roleAssessment)
+  ];
+  const transfers=finalTransfers.map(transferDetail).join('');
+  const pending=pendingOutcomeChecks([outcome,roles].flatMap(v=>Array.isArray(v?.pendingChecks)?v.pendingChecks:[]).filter(c=>c!==physical));
+  return [...new Set(notes)].join('')+(transfers?`<ul>${transfers}</ul>`:'')+(pending||(!physical&&outcome?.verification==='not-tested'?'<p>实际效果待验证</p>':''));
+}
+function connectionDetails(delivery,names){
+  if(delivery?.scope!=='hardware-design')return '';
+  const sources=row=>Array.isArray(row.sourceUrls)?row.sourceUrls.map(url=>requirementSource({url})).filter(Boolean).join(' · '):'';
+  const shared=row=>detailLine('对应要求',citedRequirements(row.requirementIds,names))+detailLine('验收条件',row.acceptance)+sources(row);
+  const media={hardware:'硬件信号',software:'软件接口',hybrid:'软硬件连接'};
+  const paths=detailRows(delivery.paths).filter(row=>row.from&&row.to).map(row=>{
+    const device=row.targetStatus==='specified'?row.targetModel:row.targetStatus==='unknown'?'型号待定':'';
+    const permissions=Array.isArray(row.permissions)?row.permissions.filter(p=>typeof p==='string').join('、'):'';
+    return `<li><strong>${esc(row.from)} → ${esc(row.to)}</strong>${detailLine(Object.hasOwn(media,row.medium)?media[row.medium]:'连接方式',row.transport)}
+      ${detailLine('目标设备',device)}${detailLine('需要的权限',permissions)}${shared(row)}${row.execution==='not-tested'?'<p>待实机验证</p>':''}</li>`;
+  }).join('');
+  const labels={'hardware-design':'硬件设计','deferred-software':'后续软件','conditional-platform':'平台条件'};
+  const handoffs=detailRows(delivery.handoffs).filter(row=>Object.hasOwn(labels,row.status)&&row.expectedOutput).map(row=>
+    `<li><strong>${labels[row.status]}</strong>${detailLine('硬件输入',row.hardwareInput)}${detailLine('预期输出',row.expectedOutput)}
+      ${detailLine('所需条件',row.prerequisite)}${shared(row)}</li>`).join('');
+  return paths||handoffs?`<details class="review-note"><summary>连接与后续工作</summary><ul>${paths}${handoffs}</ul></details>`:'';
+}
+function requirementDetails(d){
+  const records=d.generation?.designReview?.requirementAcceptance;
+  const researched=Array.isArray(d.generation?.intake?.routes)?d.generation.intake.routes.filter(r=>r?.name):[];
+  const names=new Map(detailRows(d.generation?.intake?.requirements).map(row=>[row.id,row.text]));
+  const selected=new Set();
+  for(const row of detailRows(records)){
+    if(row.requirementId&&row.text&&!names.has(row.requirementId))names.set(row.requirementId,row.text);
+    if(Array.isArray(row.routeIds))for(const id of row.routeIds)selected.add(id);
+  }
+  const delivery=d.generation?.connectionDelivery;
+  if(delivery?.scope==='hardware-design')for(const row of [...detailRows(delivery.paths),...detailRows(delivery.handoffs)])selected.add(row.routeId);
+  const hasFinalChecks=detailRows(records).some(r=>r.userOutcome?.routeReviews?.length||r.platformRoles?.transfers?.length);
+  const planPanel=(hasFinalChecks?'':intakeOutcomeDetails(d.generation?.intake,delivery,selected))+routeComparisons(researched,selected,names)+connectionDetails(delivery,names);
+  const routes=researched.map(route=>{
+    const links=Array.isArray(route.sources)?route.sources.map(requirementSource).filter(Boolean).join(' · '):'';
+    const dependencies=detailRows(route.softwareDependencies).filter(row=>row.name).map(row=>
+      `<li>${esc(row.name)}${detailLine('用途',row.role)}${detailLine('预期效果',row.acceptance)}${requirementSource({url:row.sourceUrl})}</li>`).join('');
+    return `<li><strong>${esc(route.name)}</strong><p>${esc(route.capability)}</p><p>${esc(route.useImpact)}</p>${links}
+      ${dependencies?`<details><summary>配套软件参考</summary><ul>${dependencies}</ul></details>`:''}</li>`;
+  }).join('');
+  const routePanel=routes?`<details><summary>查过的硬件方案</summary><ul>${routes}</ul></details>`:'';
+  if(!Array.isArray(records)||!records.length)return planPanel+routePanel;
+  const entries=records.filter(row=>row?.text).map(row=>{
+    const bound=Array.isArray(row.parts)?row.parts.filter(Boolean):[];
+    const currentModel=p=>Number.isInteger(p.partIndex)?d.parts[p.partIndex]?.model:'';
+    const models=bound.map(currentModel).filter(Boolean);
+    const unmatched=bound.filter(p=>!currentModel(p)).map(p=>p.model).filter(Boolean);
+    const related=researched.filter(route=>Array.isArray(row.routeIds)&&row.routeIds.includes(route.id)).map(route=>route.name);
+    const evidence=Array.isArray(row.evidence)?row.evidence.map(requirementEvidence).join(''):'';
+    const gaps=row.designStatus==='needs-repair'&&Array.isArray(row.gaps)?row.gaps.filter(gap=>typeof gap==='string'&&gap.trim()):[];
+    const note=gaps.length?gaps.join(' '):row.note;
+    const physical=row.physicalVerification?.status==='pending'?row.physicalVerification.check:'';
+    const hardwareLabels={sufficient:'已核对硬件能力','physical-gap':'硬件能力仍有缺口','conditional-access':'取决于平台权限或兼容性'};
+    const hardware=row.hardwareCheck;
+    const limit=hardware&&Object.hasOwn(hardwareLabels,hardware.status)?`<p>${hardwareLabels[hardware.status]} · ${esc(hardware.reason)}</p>
+      ${hardware.deviceVerification==='not-tested'&&!physical?'<p>待实机验证</p>':''}`:'';
+    const labels={supported:'已核对数字设计','context-only':'作为使用条件','deferred-software':'待终端软件验证','needs-repair':'待解决'};
+    return `<li><strong>${esc(row.text)}</strong><p>${esc(row.implementation)}</p>
+      ${row.acceptance?`<p>验收条件 · ${esc(row.acceptance)}</p>`:''}
+      ${related.length?`<p>对应方案 · ${esc(related.join('、'))}</p>`:''}
+      ${models.length?`<p>相关零件 · ${esc([...new Set(models)].join('、'))}</p>`:''}
+      ${unmatched.length?`<p>还未匹配到本版零件 · ${esc([...new Set(unmatched)].join('、'))}</p>`:''}
+      <p>${esc(Object.hasOwn(labels,row.designStatus)?labels[row.designStatus]:'待核对')} · ${esc(note)}</p>${limit}
+      ${evidence?`<details><summary>查看依据</summary><ul>${evidence}</ul></details>`:''}
+      ${finalOutcomeDetails(row,physical)}${physical?`<p>实物待测 · ${esc(physical)}</p>`:''}</li>`;
+  }).join('');
+  return planPanel+(entries?`<details class="review-note"><summary>我的要求如何落实</summary><ul>${entries}</ul>${routePanel}</details>`:routePanel);
+}
 function functionalDetails(d){
   const interaction=d.interaction,review=d.generation?.designReview;
-  if(!interaction&&!review)return '';
+  if(!interaction&&!review)return requirementDetails(d);
   const parts=d.parts;
   const name=i=>esc(parts[i]?.name||'零件');
   const controller=interaction?.controllerPartIndex;
@@ -449,7 +750,7 @@ function functionalDetails(d){
     ${review.correctedIssues?.length?`<p>生成时修订的问题</p><ul>${reviewList(review.correctedIssues)}</ul>`:''}
     <ul>${reviewList(checked.map(c=>c.note))}</ul>${replayNote}
     ${physical.length?`<p>实物待测</p><ul>${reviewList(physical)}</ul>`:''}</details>`:'';
-  if(!interaction)return findings;
+  if(!interaction)return requirementDetails(d)+findings;
   const group=items=>[...new Set(items.map(x=>name(x.partIndex)))].join(' / ');
   const path=[group(interaction.controls),Number.isInteger(controller)?name(controller):'',group(interaction.outputs)].filter(Boolean).filter((v,i,a)=>!i||v!==a[i-1]).join(' → ');
   const refs=new Set([...interaction.controls.flatMap(c=>c.signalPins),...interaction.outputs.map(o=>o.signalPin),...(interaction.systemEvents||[]).flatMap(e=>e.sourcePins)]);
@@ -465,7 +766,7 @@ function functionalDetails(d){
       ${Number.isInteger(controller)?`<button class="small-button" type="button" data-focus-controller="${controller}">在模型中查看控制板</button>`:''}
     </div>
     ${rows?`<details><summary>引脚连接方案 · ${interaction.connections.length} 项</summary><table><thead><tr><th>用途</th><th>起点</th><th>终点</th></tr></thead><tbody>${rows}</tbody></table></details>`:''}
-    ${findings}</section>`;
+    ${requirementDetails(d)}${findings}</section>`;
 }
 function projectWorkspace(){
   const tabs = [
@@ -567,7 +868,7 @@ window.matchMedia('(max-width: 760px)').addEventListener('change',()=>{
   if(!project.hidden&&$('#project-model'))selectProjectView(project.dataset.view);
 });
 
-async function showProject(d,isSample,record={},newImages=null){if(!d||!Array.isArray(d.parts)||!d.parts.length)throw Error('没有收到可用的零件方案，请换个描述再试。');stopDraft();clearIntakeRoute();iteration=readIteration(record);generation++;const run=generation;cartVersion++;cartBusy=false;design=structuredClone(d);exampleAsset=record.exampleAsset==='fist-bump'&&iteration.version===1?'fist-bump-v1':fistAsset(record.exampleAsset)||record.exampleAsset==='status-light'?record.exampleAsset:null;
+async function showProject(d,isSample,record={},newImages=null){if(!d||!Array.isArray(d.parts)||!d.parts.length)throw Error('没有收到可用的零件方案，请换个描述再试。');stopDraft();clearIntakeRoute();iteration=readIteration(record,isSample);generation++;const run=generation;cartVersion++;cartBusy=false;design=structuredClone(d);exampleAsset=record.exampleAsset==='fist-bump'&&iteration.version===1?'fist-bump-v1':fistAsset(record.exampleAsset)||record.exampleAsset==='status-light'?record.exampleAsset:null;
   sharedProject=record.shared||null;savedCadUrl=record.savedCadUrl||null;copyOrigin=record.copyOrigin||null;
   project.dataset.shared=String(!!sharedProject);
   if(sharedProject)history.replaceState(history.state,'',shareLink(sharedProject.entry.slug,sharedProject.selected.version));
@@ -791,13 +1092,16 @@ const requestedExample=new URLSearchParams(location.search).get('example');
 const requestedShare=new URLSearchParams(location.search).get('share');
 const requestedJob=new URLSearchParams(location.search).get('job');
 mountGallery($('#studio-gallery'),openSharedProject);
-if(requestedJob)openCompletedJob(requestedJob);
-else if(requestedShare)openSharedProject(requestedShare,new URLSearchParams(location.search).get('version'));
-else if(requestedExample==='fist'){
-  const version=new URLSearchParams(location.search).get('version');
-  openFistExample(version==='1'?1:version==='2'?2:null);
+function openInitialProject(){
+  if(requestedJob)return openCompletedJob(requestedJob);
+  if(requestedShare)return openSharedProject(requestedShare,new URLSearchParams(location.search).get('version'));
+  if(requestedExample==='fist'){
+    const version=new URLSearchParams(location.search).get('version');
+    return openFistExample(version==='1'?1:version==='2'?2:null);
+  }
+  if(requestedExample==='status')return openStatusExample();
 }
-else if(requestedExample==='status')openStatusExample();
+const initialProject=openInitialProject();
 
 async function shoppingRpc(path,data){const response=await fetch('/api/'+path,{method:'POST',mode:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw Error(result.error||'无法打开采购窗口。');return result;}
 const handoffToken=location.origin==='http://127.0.0.1:4173'&&new URLSearchParams(location.hash.slice(1)).get('shopping');
@@ -805,15 +1109,57 @@ if(handoffToken&&/^[a-f0-9]{48}$/.test(handoffToken)){
  history.replaceState(null,'',location.pathname);shoppingRpc('shopping-window/claim',{token:handoffToken}).then(async({record:r})=>{await showProject(r.design,r.design.generation?.provider==='sample',{...r,id:crypto.randomUUID()});if(caps.cart!=='browser')notice('#cart-feedback','专用窗口未连接助手；可在淘宝详情页手动确认。');}).catch(err=>notice('#entry-notice',err.message));
 }
 
-capabilitiesReady.then(()=>{
-  const pending=pendingDesignJob();
-  if(!caps.designJobs||!pending||draft||freshIntake||requestedJob||requestedShare||requestedExample||handoffToken)return;
+async function restoreDiscussion(record){
+  const body=record.body,base=record.baseRecord,revision=!!base;
+  if(revision&&projectId!==base.id)await showProject(body.baseDesign,base.isSample,base);
+  if(draft||currentSessionId()!==body.intakeSessionId)return;
+  if(revision)selectProjectView('details');
+  else {$('#wish').value=body.prompt;selectedRun=runSelection(body);showRunSelection()}
+  const photoInput=revision?revisionPhotos:entryPhotos;
+  photoInput?.restore(body.images||[]);
+  if(revision)$('#revision-prompt').value=body.conversation?.[body.discussionStart]?.text||'';
+  const decision=record.decision;
+  const state={mode:revision?'revision':'new',prompt:body.prompt,...iterationSelection(body),conversation:structuredClone(body.conversation||[]),
+    discussionStart:body.discussionStart||0,images:body.images||[],baseDesign:body.baseDesign,previousId:record.previousId,baseRecord:base,
+    version:record.version,photoInput,intake:decision?.intake||body.intake,revisionIntake:decision?undefined:body.revisionIntake,
+    question:decision?.decision==='ask'?decision:null,unresolved:decision?.decision==='unresolved'?decision.message:null,
+    turn:record,scope:record.scope,serviceScope:record.scope,owner:body.intakeOwner||caps.intakeResumeOwner,sessionId:body.intakeSessionId,
+    discussPosted:record.phase!=='generating',generationUnknown:record.phase==='generating',
+    controller:new AbortController(),panel:$(revision?'#revision-conversation':'#entry-conversation'),lastAction:'discuss',stopReason:record.stopReason};
+  draft=state;
+  if(record.phase==='pending'&&record.attempts<maxDiscussAttempts){requestDraft(state,'discuss');return}
+  setDraftBusy(state);renderDiscussion(state,record.error||(record.phase==='pending'?'自动重连已结束。可以手动重试本轮讨论。':''));
+}
+Promise.all([capabilitiesReady,initialProject]).then(async()=>{
+  if(draft||freshIntake||handoffToken)return;
+  const marker=currentSessionId();
+  for(let retry=0;marker&&caps.retryableRead&&retry<2;retry++){
+    await new Promise(resolve=>setTimeout(resolve,400*(retry+1)));
+    if(draft||currentSessionId()!==marker)return;
+    await refreshCapabilities();
+  }
+  if(draft||currentSessionId()!==marker)return;
+  if(marker&&caps.retryableRead){
+    const message='暂时连不上原来的服务。讨论保存在本浏览器中，恢复网络后请刷新。';
+    if(entry.hidden&&$('#revision-status'))$('#revision-status').textContent=message;else notice('#entry-notice',message);
+    return;
+  }
+  const pending=pendingDesignJob(),scope=intakeScope();
+  if(scope&&marker){
+    const record=await savedIntake().catch(()=>null);
+    if(draft||marker!==currentSessionId())return;
+    if(record?.scope===scope&&record.body.intakeSessionId===marker){
+      if(record.phase!=='generating'||pending?.versionContext?.intakeSessionId!==marker){await restoreDiscussion(record);return}
+      await forgetIntake(record);
+    }
+  }
+  if(!caps.designJobs||!pending||pending.versionContext?.intakeScope&&pending.versionContext.intakeScope!==scope||draft||requestedJob||requestedShare||requestedExample)return;
   if(!entry.hidden){
     const input=pending.input,previous=pending.versionContext||{};
     $('#wish').value=input.prompt;
     selectedRun=runSelection(input);showRunSelection();
     $('#selected-model').textContent=generationLabel(selectedRun);
-    const state={mode:'new',prompt:input.prompt,...iterationSelection(input),jobId:pending.id,conversation:input.conversation||[],discussionStart:input.discussionStart||0,
+    const state={mode:'new',prompt:input.prompt,...iterationSelection(input),jobId:pending.id,conversation:input.conversation||[],discussionStart:input.discussionStart||0,intake:input.intake,
       images:input.images||[],baseDesign:input.baseDesign||null,repairCandidate:input.repairCandidate||null,version:Number.isSafeInteger(previous.version)&&previous.version>0?previous.version:input.baseDesign?2:1,previousId:typeof previous.previousId==='string'?previous.previousId:null,
       controller:new AbortController(),panel:$('#entry-conversation')};
     draft=state;requestDraft(state,'generate');

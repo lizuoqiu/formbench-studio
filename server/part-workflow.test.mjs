@@ -13,6 +13,15 @@ import {partIdentity} from '../part-records.js';
 import {zipSync,strToU8} from 'fflate';
 import {hardwarePolicyGuide} from './modeling-guide.mjs';
 
+test('a BOM can undergo sourcing acceptance before the assembly has dimensions',()=>{
+  const part={model:'Test D1',kind:'purchase'},url='https://vendor.example/d1';
+  const cache={[partIdentity(part)]:{model:part.model,kind:part.kind,productUrl:url,productIdentityCheck:{status:'matched'},
+    sourceUrl:url,extentMm:[10,20,30],importedModel:{format:'step',sourceType:'manufacturer',sourceUrl:url,sizeMm:[10,20,30]}}};
+  const shown=attachPartSources({parts:[part]},cache);
+  assert.deepEqual(sourcingIssues(shown,cache),[]);assert.equal(shown.parts[0].sourcing.productIdentity,'matched');
+  assert.equal(shown.parts[0].dimensionSource,undefined);assert.equal(shown.parts[0].sizeMm,undefined);
+});
+
 test('revision context carries current evidence once without changing saved part records',()=>{
   const part={name:'drive',model:'Example D1',sizeMm:[10,20,30],qty:2,placement:'mounted',purpose:'move the arm',dimensionSource:'estimated'};
   const record={model:part.model,kind:'purchase',productUrl:'https://vendor.example/d1',sourceUrl:'https://vendor.example/drawing',

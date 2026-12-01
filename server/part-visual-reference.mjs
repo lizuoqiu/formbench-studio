@@ -1,3 +1,4 @@
+import {decodeDocumentHtml} from './model-spelling.mjs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -63,7 +64,7 @@ export function selectionPageContent(html){
 // Match the selected product, not a code found in navigation, a related-product list or a variant table.
 export function inspectProductDocument(resource={},model,{withDescription=false,orderIdentity,selection,selectionPage}={}){
  const {bytes,url}=resource;if(!bytes?.length)return {status:'unverified',reason:'empty'};
- const html=Buffer.from(bytes).toString('utf8');const sourceSha256=sha(bytes),meta=[...html.matchAll(/<meta\b[^>]*>/gi)].map(m=>m[0]);
+ const html=decodeDocumentHtml(resource);const sourceSha256=sha(bytes),meta=[...html.matchAll(/<meta\b[^>]*>/gi)].map(m=>m[0]);
  const tag=key=>attr(meta.find(m=>[attr(m,'property'),attr(m,'name')].includes(key))||'','content');
  const headings=[...html.matchAll(/<(title|h1)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(m=>m[2].replace(/<[^>]+>/g,' ')).concat(tag('og:title')).filter(Boolean);
  const products=[];for(const [,data] of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){try{products.push(...productBlocks(JSON.parse(data)));}catch{}}

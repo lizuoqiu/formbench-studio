@@ -1,3 +1,4 @@
+import {sameModelSpelling} from './model-spelling.mjs';
 // Keep a revision or a decimal measurement in one token (v1.3 differs
 // from v1.30). Only printed product fields take part in comparisons.
 const words=value=>String(value??'').normalize('NFKC').toLowerCase()
@@ -26,6 +27,7 @@ function wholeOrderCode(model,tokens){
  return new RegExp('(?<![\\p{L}\\p{N}._/+–-])'+escaped+'(?![\\p{L}\\p{N}]|[._/+–-][\\p{L}\\p{N}])','iu')
   .test(String(model).normalize('NFKC'));
 }
+export const containsOrderCode=(value,code)=>words(code).length>0&&wholeOrderCode(value,words(code));
 export function selectedOrderIdentity(model,value){
  const spec=proposedOrderIdentity(value),selected=words(model);
  if(!spec?.manufacturer||!words(spec.orderCode).length||!wholeOrderCode(model,words(spec.orderCode))||
@@ -41,6 +43,10 @@ function printedVersion(value,fields){
  return !wanted.length||fields.some(t=>hasSequence(t.tokens,wanted)||versionLabel(t.text||t.tokens.join(' '))&&
     key(versionLabel(t.text||t.tokens.join(' ')))===key(value));
 }
+// Compare only the display name here. The actual ordering code remains a separate field.
+const nameIs=(a,b)=>same(a,b)||sameModelSpelling(a.join(' '),b.join(' '));
+const titleNames=(product,title,brand=[])=>inOrder(product,title.tokens)||nameIs(product,title.tokens)||
+ (brand.length&&same(title.tokens.slice(0,brand.length),brand)&&nameIs(product,title.tokens.slice(brand.length)));
 function sourceFields(extra,makers,titles){
  if(!extra.length)return {maker:null,title:titles[0]};
  const maker=manufacturerMatch(extra,makers);
@@ -50,11 +56,11 @@ function sourceFields(extra,makers,titles){
   for(const [brand,product] of [[first,last],[last,first]]){
    const found=manufacturerMatch(brand,makers);
    if(!found)continue;
-   const title=titles.find(t=>inOrder(product,t.tokens));
+   const title=titles.find(t=>titleNames(product,t,found.tokens));
    if(title)return {maker:found,title};
   }
  }
- const title=titles.find(t=>inOrder(extra,t.tokens));
+ const title=titles.find(t=>titleNames(extra,t));
  return title?{maker:null,title}:null;
 }
 // A seller SKU, manufacturer code, product title and issuer may be separate.
@@ -70,14 +76,17 @@ export function documentedPartIdentity(model,{codes=[],manufacturers=[],names=[]
   if(!tokens.length||!wholeOrderCode(model,tokens))continue;
   const start=selected.findIndex((_,i)=>same(selected.slice(i,i+tokens.length),tokens));
   if(start<0)continue;
-  const extra=[...selected.slice(0,start),...selected.slice(start+tokens.length)];
+  const prefix=selected.slice(0,start);
+  // A field label belongs to the verified code, not the product title. Never drop a variant word.
+  if(ordered&&same(words(ordered.orderCode),tokens)&&['sku','mpn'].includes(prefix.at(-1)))prefix.pop();
+  const extra=[...prefix,...selected.slice(start+tokens.length)];
   let fields=sourceFields(extra,makers,titles);
   if(ordered){
    if(!same(words(ordered.orderCode),tokens))continue;
    const maker=manufacturerMatch(words(ordered.manufacturer),makers);
    const product=words(ordered.productName),brand=words(ordered.manufacturer);
    const productWords=same(product.slice(0,brand.length),brand)?product.slice(brand.length):product;
-   const namedTitle=productWords.length&&titles.find(t=>inOrder(productWords,t.tokens));
+   const namedTitle=productWords.length&&titles.find(t=>titleNames(productWords,t,brand));
    if(ordered.revision&&titles.some(t=>versionLabel(t.text))&&!printedVersion(ordered.revision,titles))continue;
    if(maker&&namedTitle){
     const versions=[ordered.revision,versionLabel(model)].filter(Boolean);
@@ -102,7 +111,10 @@ export function documentedPartIdentity(model,{codes=[],manufacturers=[],names=[]
  // A part sold under its complete name can lack a public order code. If an
  // order code was requested and the document prints another, do not fall back.
  if(requireCode||proposed?.orderCode&&codes.length&&hasSequence(selected,words(proposed.orderCode)))return null;
- const title=titles.find(t=>hasSequence(t.tokens,selected));
+ // For a bare model code the name must contain the whole code: a manual for
+ // CP-27-L does not establish the interface of CP-27. Prose around it is OK.
+ const bareCode=!/\s/u.test(String(model).trim())&&/\p{N}/u.test(model)&&/\p{L}/u.test(model);
+ const title=titles.find(t=>sameModelSpelling(t.text,model)||hasSequence(t.tokens,selected)&&(!bareCode||wholeOrderCode(t.text,selected)));
  return title?{orderCode:'',manufacturer:'',productName:title.text,revision:''}:null;
 }
 
@@ -122,10 +134,10 @@ export function documentedSelectionIdentity(model,fields,selection){
  if(declared.length&&!manufacturerMatch(maker,named(declared)))return null;
  const namedModel=words(model);
  const selectedCode=selectedOrderIdentity(model,spec);
- if(!selectedCode&&!same(withoutMaker(namedModel),withoutMaker(name)))return null;
+ if(!selectedCode&&!nameIs(withoutMaker(namedModel),withoutMaker(name)))return null;
  for(const title of named(fields.names||[])){
   if(!documentedMaker&&same(withoutMaker(title.tokens),title.tokens))continue;
-  if(!same(withoutMaker(title.tokens),withoutMaker(name)))continue;
+  if(!nameIs(withoutMaker(title.tokens),withoutMaker(name)))continue;
   if(!printedVersion(spec.revision,[title]))continue;
   if(selectedCode&&!original)continue;
   return {orderCode:spec.orderCode,manufacturer:documentedMaker?.text||spec.manufacturer,

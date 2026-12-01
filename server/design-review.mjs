@@ -1,3 +1,5 @@
+import {hardwareScopeInstructions} from './device-connection.mjs';
+import {acceptanceInstructions,acceptanceSchema,hardwareAcceptanceInstructions,hardwareAcceptanceSchema,terminalAcceptanceInstructions,terminalAcceptanceSchema,assessRequirements,bindRequirements,requirementUserEvidence} from './design-requirements.mjs';
 import {partIdentity} from '../part-records.js';
 import {motionRequirementsInstructions,motionRequirementsSchema,validMotionRequirements} from './design-architecture.mjs';
 import {advanceDefects,browserEvidenceForFinding,findingArraySchema,findingInstructions,machineFindings,previousReviewFindings,verifiedLinearTravel} from './design-defects.mjs';
@@ -38,11 +40,46 @@ export function responseProvenance(result){
   reasoning:result.reasoning,usage:result.usage,...(result.id||result.responseId?{responseId:result.id||result.responseId}:{}),
   ...(result.sourceUrls?.length?{sourceUrls:result.sourceUrls}:{})};
 }
-export async function structuredCall(send,env,signal,body,stage,{hasImages=false,timeoutMs=1800000,retryTruncation=true}={}){
+// Only native tool receipts can seed a resumed component lookup. Model annotations
+// and in-progress searches may provide suggestions, but do not establish provenance.
+function nativeLookups(items){
+ return items.filter(item=>item&&['web_search_call','web_search'].includes(item.type)&&
+  (!item.status||item.status==='completed')&&item.action);
+}
+function lookupEvidence(items){
+ return {urls:[...responseSourceUrls({output:items.map(({type,action})=>({type,action}))})],
+  queries:[...new Set(items.flatMap(({action})=>action?.queries||[action?.query])
+   .filter(q=>typeof q==='string'&&q.trim()).map(q=>q.slice(0,300)))].slice(0,16)};
+}
+export async function structuredCall(send,env,signal,body,stage,{hasImages=false,timeoutMs=1800000,retryTruncation=true,nativeWebEvidence=false,onNativeEvidence,captureIncompleteText=false,captureInvalidOutput=false}={}){
  signal.throwIfAborted();
  const budget=Math.max(body.max_output_tokens||0,responseBudget(body));
+ const trace=responseTrace(env,stage);
+ const seenUrls=new Set(),seenQueries=new Set();
+ let visiblePrefix='';
+ async function saveEvidence(items){
+  if(!onNativeEvidence)return;
+  const {urls,queries}=lookupEvidence(nativeLookups(items));
+  const unseenUrls=urls.filter(url=>!seenUrls.has(url)),unseenQueries=queries.filter(q=>!seenQueries.has(q));
+  if(!unseenUrls.length&&!unseenQueries.length)return;
+  await onNativeEvidence({urls:unseenUrls,queries:unseenQueries});
+  unseenUrls.forEach(url=>seenUrls.add(url));
+  unseenQueries.forEach(q=>seenQueries.add(q));
+ }
+ function onEvent(event){
+  trace?.(event);
+  if(captureIncompleteText){
+   if(event.type==='formbench.key_switch'||event.type==='response.created')visiblePrefix='';
+   if(event.type==='response.output_text.delta'&&typeof event.delta==='string'&&visiblePrefix.length<65536)
+    visiblePrefix+=event.delta.slice(0,65536-visiblePrefix.length);
+   if(event.type==='response.output_text.done'&&typeof event.text==='string'&&event.text.startsWith(visiblePrefix))
+    visiblePrefix=event.text.slice(0,65536);
+  }
+  if(onNativeEvidence&&['response.output_item.done','formbench.codex.search'].includes(event.type)&&event.item)
+   return saveEvidence([event.item]);
+ }
  const {response,result}=await requestOpenAI(send,env,{method:'POST',signal:AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]),
-  headers:{'Content-Type':'application/json'},body:JSON.stringify({model:env.OPENAI_MODEL,store:false,...body,stream:true,reasoning:reasoningSettings(env),max_output_tokens:budget})},responseTrace(env,stage));
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({model:env.OPENAI_MODEL,store:false,...body,stream:true,reasoning:reasoningSettings(env),max_output_tokens:budget})},onEvent);
  if(!response.ok){
   if(hasImages&&[400,415,422].includes(response.status)){
    const failure=await response.json().catch(()=>null);
@@ -51,6 +88,7 @@ export async function structuredCall(send,env,signal,body,stage,{hasImages=false
   }
   throw new ModelStageError(stage+'服务返回 '+response.status+'，本次设计未完成。');
  }
+ await saveEvidence(result.output||[]);
  const text=(result.output||[]).filter(item=>item.type==='message').flatMap(item=>item.content||[]).filter(item=>item.type==='output_text').map(item=>item.text).join('');
  if(result.status!=='completed'){
   const truncated=result.incomplete_details?.reason==='max_output_tokens';
@@ -63,10 +101,16 @@ export async function structuredCall(send,env,signal,body,stage,{hasImages=false
      task:'沿用原始设计和实际检查证据，复用仍有效的分析，补全所需判断或修复方案。返回完整且符合原 schema 的 JSON，不仅续写尾部；不能把这个不完整草稿当作通过或已执行修复。'})},stage+'（继续）',{hasImages,timeoutMs:Math.max(timeoutMs,3600000),retryTruncation:false});
    return {...continued,recovery:{stage,previousBudget:budget,budget:nextBudget,partialCharacters:text.length,previousUsage:result.usage}};
   }
-  throw Object.assign(new ModelStageError(truncated?stage+'输出已达长度上限，本次结果不完整。':stage+'未返回完整结果，请重试。'),{partialOutput:text.slice(0,500000),incompleteReason:result.incomplete_details?.reason,usage:result.usage});
+  const partial=captureIncompleteText&&visiblePrefix.startsWith(text)?visiblePrefix:text;
+  throw Object.assign(new ModelStageError(truncated?stage+'输出已达长度上限，本次结果不完整。':stage+'未返回完整结果，请重试。'),{partialOutput:partial.slice(0,captureIncompleteText?65536:500000),incompleteReason:result.incomplete_details?.reason,usage:result.usage});
  }
- try{return {value:JSON.parse(text),...responseProvenance(result),sourceUrls:[...responseSourceUrls(result)]};}
- catch{throw new ModelStageError(stage+'返回的数据无法读取，本次设计未完成。');}
+ try{
+  const native=nativeWebEvidence?nativeLookups(result.output||[]):undefined;
+  const evidence=native&&lookupEvidence(native);
+  return {value:JSON.parse(text),...responseProvenance(result),sourceUrls:[...responseSourceUrls(result)],
+    ...(native?{webSearchCount:native.length,webQueries:evidence.queries,webSourceUrls:evidence.urls}:{})};
+ }
+ catch{throw Object.assign(new ModelStageError(stage+'返回的数据无法读取，本次设计未完成。'),captureInvalidOutput?{invalidOutput:true,partialOutput:text.slice(0,32000)}:{});}
 }
 export const format=(name,schema)=>({format:{type:'json_schema',name,strict:true,schema}});
 export function addModelData(input,value){
@@ -161,11 +205,11 @@ export function replayInteraction(model){
  if(recordedHistory&&recordedHistory.status!=='observed')issues.push('在同一回看页面未能重放并区分有、无额外反馈的两次记录。');
  return {status:'replayed',...(recordedHistory?{recordedHistory}:{}),initialState:start.stateId,visitedStates:[...visited],observations,issues:[...new Set(issues)]};
 }
-function reviewMessages(ctx,candidate,geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,tracking){
+function reviewMessages(ctx,candidate,geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,tracking,requirementBindings){
  const cleanParts=(candidate?.parts||[]).map(({mechanicalEvidenceReceipt,...part})=>part);
  const previous=ctx.baseDesign?{name:ctx.baseDesign.name,summary:ctx.baseDesign.summary,parts:ctx.baseDesign.parts.map(({name,model,sizeMm})=>({name,model,sizeMm})),
   previousMotions:ctx.baseDesign.cadPlan?.motions,previousJoints:ctx.baseDesign.cadPlan?.joints,previousInteraction:ctx.baseDesign.interaction}:undefined;
- const text=JSON.stringify({userRequest:ctx.prompt,runtimeCapabilities:runtimeCapabilityEvidence(candidate),conversation:ctx.history,moduleSelection:ctx.moduleSelection,architectureEvidence:ctx.architectureEvidence,previousMotionRequirements:ctx.previousMotionRequirements,motionEvidence:ctx.motionEvidence,previous,candidate:{...candidate,parts:cleanParts},geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,...(tracking?{priorFindings:previousReviewFindings(tracking.previous),reportedFindings:tracking.reportedFindings}:{})});
+ const text=JSON.stringify({...(ctx.intake?{intake:ctx.intake,requirementBindings}:{userRequest:ctx.prompt,conversation:ctx.history}),runtimeCapabilities:runtimeCapabilityEvidence(candidate),moduleSelection:ctx.moduleSelection,architectureEvidence:ctx.architectureEvidence,previousMotionRequirements:ctx.previousMotionRequirements,motionEvidence:ctx.motionEvidence,previous,candidate:{...candidate,parts:cleanParts},geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,...(tracking?{priorFindings:previousReviewFindings(tracking.previous),reportedFindings:tracking.reportedFindings}:{})});
  if(!ctx.images.length)return text;
  return [{role:'user',content:[{type:'input_text',text},...ctx.images.map(({dataUrl})=>({type:'input_image',image_url:dataUrl,detail:'high'}))]}];
 }
@@ -187,7 +231,8 @@ function checkedModuleDelivery(delivery,ctx,parts){
   if(core.use==='complete-product')return {status:'complete-product',partIndices:[row],evidence:'当前 BOM 的 '+parts[row].model+' 在选型记录中已是完成目标的整机，请改用可集成的部件或核实实际扩展。'};
   if(core.use==='custom-fabrication'&&['custom','material'].includes(parts[row].kind))continue;
   if(core.use==='user-provided'&&parts[row].kind==='provided'){
-   if(core.userQuote?.trim()&&[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)].some(t=>t?.includes(core.userQuote.trim())))continue;
+   const userStatements=ctx.intake?requirementUserEvidence(ctx).map(row=>row.text):[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)];
+   if(core.userQuote?.trim()&&userStatements.some(t=>t?.includes(core.userQuote.trim())))continue;
    return unverified('使用 '+parts[row].model+' 作为用户已有物件的前提缺少用户自己的陈述，请核对本轮范围。',[row]);
   }
   if(core.use!=='documented-module'||!['purchase','included'].includes(parts[row].kind))
@@ -205,8 +250,17 @@ function checkedModuleDelivery(delivery,ctx,parts){
   return unverified('交付判定引用的 BOM 行与已核实的核心件不符，请按本轮实际功能路径重新核对。',delivery.partIndices);
  return delivery;
 }
+function hardwareInteractionRequirements(ctx){
+ const rows=ctx.intake.requirements.filter(r=>!['fact','delegated'].includes(r.kind));
+ const handoffs=ctx.moduleSelection?.hardwareBoundary?.handoffs||[];
+ return rows.filter(r=>{
+  if(!isCompanionCommand(r.text))return true;
+  const related=handoffs.filter(h=>h.requirementIds.includes(r.id));
+  return !related.some(h=>h.responsibility==='downstream-software')||related.some(h=>h.responsibility==='physical-required');
+ }).map(r=>r.text);
+}
 function explicitlyRequestsProgrammableControls(ctx){
- const turns=[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)];
+ const turns=ctx.intake?hardwareInteractionRequirements(ctx):[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)];
  // Cover explicit input → programmed response requests, including a later
  // request to replace the control with a purely passive physical mockup.
  const last=turns.findLast(t=>/旋钮|编码器|按键|按钮|按压|按下|push.button|encoder|knob|只[要做]外观|静态模型/i.test(t));
@@ -228,10 +282,15 @@ export async function evaluateDraft({ctx,candidate,geometry,catalogGeometry,beha
   ...machineFindings([...architectureIssues],'architecture',candidate),
   ...machineFindings(geometry.issues,'geometry',candidate),...machineFindings(behavior?.issues||[],'behavior',candidate)]:[];
  const reportContext=tracking?{...tracking,reportedFindings:machine.map(({check,subject,description})=>({check,subject,description}))}:undefined;
- let input=reviewMessages(ctx,localCodex?candidateForModel(candidate):candidate,localCodex?geometryForModel(geometry):geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,reportContext);
+ const requirementBindings=bindRequirements(ctx.intake,ctx.moduleSelection,candidate,geometry,behavior,wiring);
+ let input=reviewMessages(ctx,localCodex?candidateForModel(candidate):candidate,localCodex?geometryForModel(geometry):geometry,catalogGeometry,behavior,wiring,normalizations,definitionIssues,previousIssues,reportContext,requirementBindings);
  if(visuals.length){input=typeof input==='string'?[{role:'user',content:input}]:input;input=[...input,{role:'user',content:[{type:'input_text',text:'以下为本轮实际 CAD 编译结果的 '+visuals.map(v=>v.name).join('、')+' 视图，请逐张检查。内部视图仅改变壳体透明度，实体没有被删除。导入件锚点若未替换原网格，按 catalogGeometry 的边界说明判断，不把它当空部件。'},...visuals.map(v=>({type:'input_image',image_url:v.dataUrl,detail:'high'}))]}];}
- const {value,...provenance}=await structuredCall(send,env,signal,{instructions:reviewInstructions+'\n'+deliveryInstructions+(ctx.recoverMotionRequirements?'\n本轮没有预选运动约定，请独立从原需求和最新反馈恢复。'+motionRequirementsInstructions:'')+(tracking?'\n'+findingInstructions:'')+'\n'+capabilityInstructions+' 当 catalogGeometry 明确列出某个 body 时，浏览器会将该定位盒替换为随项目发布的真实目录参考网格。依据其构件及世界坐标范围检查朝向和开口，不能把该盒当成最终可见外形。目录简模不等于已验证的线头插合；缺小公差或未验证特定线头通常作为实测项，除非当前设计实有矛盾。未匹配目录且用户要求内构件时须有合理 CAD 特征。\n'+skill.text+'\n'+official.text+'\n'+designDeliverableScope+'\n'+productDesignScope+(localCodex?'\n'+cadFeatureTupleInput+'\n'+reconstructedPartsInput:''),input,
-  text:format('hardware_design_review',tracking?trackedReviewSchema:ctx.recoverMotionRequirements?motionReviewSchema:reviewSchema),max_output_tokens:4500},'设计评审',{hasImages:ctx.images.length>0||visuals.length>0});
+ let responseSchema=tracking?trackedReviewSchema:ctx.recoverMotionRequirements?motionReviewSchema:reviewSchema;
+ const hasBoundaries=requirementBindings?.some(r=>r.hardwareBoundary);
+ const transferCount=(requirementBindings||[]).flatMap(r=>r.routeAssessments||[]).reduce((n,r)=>n+r.platformRoles.transfers.length,0);
+ if(requirementBindings)responseSchema=object({...responseSchema.properties,requirementAcceptance:transferCount?terminalAcceptanceSchema:hasBoundaries?hardwareAcceptanceSchema:acceptanceSchema});
+ const {value,...provenance}=await structuredCall(send,env,signal,{instructions:reviewInstructions+'\n'+deliveryInstructions+(requirementBindings?'\n'+hardwareScopeInstructions+'\n'+acceptanceInstructions:'')+(hasBoundaries?'\n'+hardwareAcceptanceInstructions:'')+(transferCount?'\n'+terminalAcceptanceInstructions:'')+(ctx.recoverMotionRequirements?'\n本轮没有预选运动约定，请独立从原需求和最新反馈恢复。'+motionRequirementsInstructions:'')+(tracking?'\n'+findingInstructions:'')+'\n'+capabilityInstructions+' 当 catalogGeometry 明确列出某个 body 时，浏览器会将该定位盒替换为随项目发布的真实目录参考网格。依据其构件及世界坐标范围检查朝向和开口，不能把该盒当成最终可见外形。目录简模不等于已验证的线头插合；缺小公差或未验证特定线头通常作为实测项，除非当前设计实有矛盾。未匹配目录且用户要求内构件时须有合理 CAD 特征。\n'+skill.text+'\n'+official.text+'\n'+designDeliverableScope+'\n'+productDesignScope+(localCodex?'\n'+cadFeatureTupleInput+'\n'+reconstructedPartsInput:''),input,
+  text:format('hardware_design_review',responseSchema),max_output_tokens:4500+(requirementBindings?.length||0)*320+transferCount*140},'设计评审',{hasImages:ctx.images.length>0||visuals.length>0});
  const review=readReview(value,candidate);
  review.productDelivery=checkedModuleDelivery(review.productDelivery,ctx,candidate?.parts||[]);
  if(ctx.recoverMotionRequirements){
@@ -240,6 +299,18 @@ export async function evaluateDraft({ctx,candidate,geometry,catalogGeometry,beha
  }
  const issues=[...definitionIssues,...geometry.issues,...(behavior?.issues||[]),...(tracking?[]:review.checks.filter(c=>c.status==='repair').map(c=>labels[c.area]+'：'+c.note))];
  const implicitStart=issues.length;
+ const requirementIssues=[];
+ if(requirementBindings){
+  try{review.requirementAcceptance=assessRequirements(requirementBindings,value.requirementAcceptance);}
+  catch(error){throw new ModelStageError(error.message);}
+  for(const row of review.requirementAcceptance.filter(r=>r.designStatus==='needs-repair')){
+   const description='需求 '+row.requirementId+'（'+row.text+'）未满足：'+[...(row.gaps||[]),row.note].join(' ');
+   requirementIssues.push({source:'check',check:'intake.acceptance',subject:row.requirementId,route:'design',description,
+    evidence:JSON.stringify({evidence:row.evidence.map(e=>e.id),gaps:row.gaps||[]}),acceptance:row.acceptance,
+    partIndices:row.parts.map(p=>p.partIndex).filter(Number.isInteger),bodyIndices:[]});
+   if(!tracking)issues.push(description);
+  }
+ }
  if(review.productDelivery.status!=='independent-hardware')issues.push('独立硬件的交付条件未满足。'+review.productDelivery.evidence);
  if(workflow&&geometry.status==='unavailable')issues.push('已声明的运动几何检查未完成，不能发布为已完成设计。'+geometry.checks.filter(c=>/未完成|未测|未配置|不完整/.test(c)).join(' '));
  const explicit=explicitlyRequestsProgrammableControls(ctx);
@@ -247,7 +318,7 @@ export async function evaluateDraft({ctx,candidate,geometry,catalogGeometry,beha
   issues.push('需要可运行的输入、状态与输出，但草图缺少交互定义。');
  if(explicit&&candidate?.interaction){
   const controls=candidate.interaction.controls||[];
-  const instruction=[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)].join('。');
+  const instruction=(ctx.intake?hardwareInteractionRequirements(ctx):[ctx.prompt,...ctx.history.filter(t=>t.role==='user').map(t=>t.text)]).join('。');
   // Only enforce a gesture paired explicitly with its effect. "旋钮帽" alone
   // describes a shape and does not require an electrically operative encoder.
   for(const [kind,label,action] of [['turn','旋转',/旋转|转动|turn(?:ing)?\s+(?:the\s+)?knob/i],['press','按压',/按下|按压|press(?:ing)?\s+(?:the\s+)?(?:button|knob)/i]]){
@@ -261,9 +332,9 @@ export async function evaluateDraft({ctx,candidate,geometry,catalogGeometry,beha
  }
  if(!tracking)return {review,issues:[...new Set(issues)],...provenance};
  const browser=geometry.browserPreview;
- machine.push(...machineFindings(issues.slice(implicitStart),'requirements',candidate));
+ machine.push(...requirementIssues,...machineFindings(issues.slice(implicitStart),'requirements',candidate));
  const fullDefinition=tracking.physicalValid&&tracking.interactiveValid&&geometry.compilation?.status==='compiled';
- const covered={architecture:Boolean(ctx.architectureEvidence),definition:row=>{
+ const covered={intake:prior=>review.requirementAcceptance?.some(r=>r.requirementId===prior.subject&&r.designStatus!=='needs-repair')===true,architecture:Boolean(ctx.architectureEvidence),definition:row=>{
    if(!fullDefinition)return false;
    if(row.check==='definition.motion.minimum')return Boolean(ctx.motionEvidence);
    if(!row.check.startsWith('definition.terminal.'))return true;

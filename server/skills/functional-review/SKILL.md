@@ -1,13 +1,17 @@
 ---
 name: functional-review
 metadata:
-  revision: 2026.11.26.3
+  revision: 2026.11.29.2
 description: 依据用户目标、BOM、装配几何、电气连接和交互模型，独立复核硬件方案能否实现预期动作与反馈，并核查修订。
 ---
 
 ## 按使用过程复核
 
 共同的选型边界、真实外形与问题分类见 [通用硬件设计规则](../hardware-design-policy/SKILL.md)；后台为评审注入对应章节。不要把采购件的模型重建解释为需要重新制造这个商品。
+
+收到稳定的需求记录时，逐项按原验收条件检查本版 BOM、CAD、接口资料或交互回放，说明具体证据覆盖了哪一步。用户的环境事实或委托可以只作为设计上下文。对“在某种情形下产生某结果”的承诺，尽可能比较有、无该输入时的输出；回放能验证交互逻辑，识别准确度仍需要有独立参照的真实数据。
+
+复核新增器件具体补上了最简方案的哪项物理缺口。逐条注明硬件能提供的观测、动作或传输，以及留待软件实现的结果。硬件证据充分、软件工作可具体说明时，可以通过硬件设计验收；用户看到的最终效果仍按实测状态记录。证据缺失、平台权限未知、物理接口矛盾、程序尚待开发分别处理，避免重复要求设计者更换能满足要求的硬件。
 
 先按用户在网页追问中的原话核对体验和硬件。若用户选在已有设备上查看结果，核查数据从感知到保存、访问与实际网页预览的路径。通过已查证的无线接口提供的 web 输出可承载回看，无需在本体再装屏幕；数字回放和真实设备传输分别取证。
 
@@ -84,3 +88,5 @@ catalogGeometry 的 dimensionedBodies 记录同一安装实例中由资料补齐
 把用户指定值、图示标注、设计假设、计算或已执行测试、待实测项写清楚。只有收到实际网格、运行轨迹或电测记录才引用相应结果。静态截图、STL 成功导出和预览动画均不能证明通电、载荷、可靠性、触感或实物运作。资料足以说明设计自洽时，可以给出相应结论，并指明尚待怎样的实物验证。
 
 若用户要求回看过去，应核对 behavior.recordedHistory 的两次独立回放是否在同一回看状态区分有、无额外输入、是否保留了时间与内容。没有历史记录的屏幕亮灭不足以实现这项要求。模拟读数和真实采样性能分开评估。
+
+Separate selected-part documentation, digitally checked fit, implemented terminal software and tests with actual devices. When the bill relies on a reviewed alternative reference for an interface, identify the exact configuration, the direction of transfer and what still requires measurement. A software-only decision remains visible until its own test can run.

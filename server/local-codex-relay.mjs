@@ -3,6 +3,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {isAbsolute,join} from 'node:path';
 import {createInterface} from 'node:readline';
+import {discussionLimits,highEffortSearch} from './intake-time-limits.mjs';
 import {mainLocalModel,validLocalEffort} from './model-settings.mjs';
 
 const maxTurnTextCharacters=1<<20;
@@ -75,9 +76,18 @@ export async function requestLocalCodex({binary,effort,model=mainLocalModel},{bo
   const body=JSON.parse(rawBody),schema=body.text?.format?.schema;
   if(!schema||body.text.format.type!=='json_schema'||!body.text.format.strict)throw unavailable('本阶段缺少严格的输出 schema');
   const directory=await mkdtemp(join(tmpdir(),'formbench-local-codex-'));
+  let idleTimer;
   try{
     const schemaPath=join(directory,'schema.json'),outputPath=join(directory,'result.json');
     const {images,prompt,usesSearch}=await makePrompt(body,directory);
+    if(usesSearch&&highEffortSearch(effort)&&body.text.format.name==='hardware_intake_component'){
+      // A completed native tool operation buys another idle interval. The
+      // caller's hard wall and user cancellation stay in force throughout.
+      const idle=new AbortController();
+      idleTimer=setTimeout(()=>idle.abort(new DOMException('Native route search is idle','TimeoutError')),discussionLimits.search);
+      idleTimer.unref();
+      signal=signal?AbortSignal.any([signal,idle.signal]):idle.signal;
+    }
     // Codex turn/start counts Unicode scalar values, while JS length counts UTF-16 units.
     if(prompt.length>maxTurnTextCharacters){
       let characters=0;
@@ -135,8 +145,17 @@ export async function requestLocalCodex({binary,effort,model=mainLocalModel},{bo
         if(/^model rerouted:/i.test(lastFailure))rerouted=true;
       }
       if(item?.type==='web_search'&&['search','open_page','find_in_page'].includes(item.action?.type)&&usesSearch){
-        const sources=(item.results||[]).filter(result=>typeof result?.url==='string').map(({url})=>({url}));
-        onEvent?.({type:'formbench.codex.search'});searchItems.push({type:'web_search',id:item.id,action:{...item.action,sources}});
+        if(item.status&&item.status!=='completed')continue;
+        idleTimer?.refresh();
+        const sources=[...(item.results||[]),...(item.action.sources||[])].filter(result=>typeof result?.url==='string').map(({url})=>({url}));
+        const receipt={type:'web_search',id:item.id,action:{...item.action,sources}};
+        searchItems.push(receipt);
+        try{await onEvent?.({type:'formbench.codex.search',item:receipt});}
+        catch(error){
+          child.kill('SIGKILL');
+          await exit;
+          throw error;
+        }
       }
     }
     const {code,exitSignal}=await exit;
@@ -162,6 +181,7 @@ export async function requestLocalCodex({binary,effort,model=mainLocalModel},{bo
     if(error.actionRequired)throw error;
     throw unavailable('本机接力进程或输入文件读取失败');
   }finally{
+    clearTimeout(idleTimer);
     await rm(directory,{recursive:true,force:true});
   }
 }

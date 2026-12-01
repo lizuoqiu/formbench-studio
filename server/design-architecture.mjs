@@ -49,6 +49,23 @@ export const architectureSchema = {
     members: {type: 'array', items: member}
   })
 };
+// The model only names a row once when building a new BOM. Store its identity
+// in the contract so later assembly revisions can reorder the physical parts.
+export const selectionArchitectureSchema={...architectureSchema,items:object({
+ ...architectureSchema.items.properties,
+ members:{type:'array',items:object({partIndex:count,deviceUse:member.properties.deviceUse})}
+})};
+
+export function bindSelectionMembers(decisions,parts){
+ const issues=[];
+ const architecture=decisions.map(d=>({...d,members:d.members.map(m=>{
+  if(!Object.hasOwn(m,'partIndex'))return m; // persisted model-based contract
+  const p=Number.isInteger(m.partIndex)&&parts[m.partIndex];
+  if(!p){issues.push(d.subsystem+' 引用了不存在的 BOM 行 '+m.partIndex+'。');return m;}
+  return {model:p.model,kind:p.kind,role:p.role,placement:p.placement,deviceUse:m.deviceUse};
+ })}));
+ return {architecture,issues};
+}
 export const architectureRevisionSchema = {
   anyOf: [{type: 'null'}, object({reason: string, decisions: architectureSchema})]
 };

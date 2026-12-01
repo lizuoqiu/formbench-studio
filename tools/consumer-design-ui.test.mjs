@@ -10,6 +10,9 @@ import {chromium} from 'playwright';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const types={'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json'};
 const fixture={name:'触摸盒',summary:'触摸顶面启动提醒。',steps:['接线'],parts:[{name:'控制板',spec:'接口板',model:'B1',qty:1,sizeMm:[30,20,9],role:'internal',dimensionSource:'estimated'}]};
+const intake=(decision,coveredTurns,receipt)=>({version:1,decision,coveredTurns,receipt,
+  preferences:[{quote:'原话 '+receipt,detail:['由服务保存的记录']}]
+});
 async function serveWorkbench(){
  const server=createServer(async(req,res)=>{try{const name=new URL(req.url,'http://local.test').pathname.slice(1)||'index.html';const full=path.resolve(root,name);if(!full.startsWith(root))throw Error();const body=await readFile(full);res.writeHead(200,{'Content-Type':types[path.extname(full)]||'application/octet-stream'});res.end(body)}catch{res.writeHead(404);res.end()}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -22,6 +25,8 @@ test('prompt, immutable regeneration, truthful backend model receipts, old proje
   b=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome',headless:true});
   const p=await b.newPage({reducedMotion:'reduce'});const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(10000);
   const prompt='能提醒我休息的桌上装置',question='你更希望怎样收到提醒？';
+  const asked=intake('ask',0,'direct-ask'),ready=intake('ready',2,'direct-ready'),revised=intake('ready',3,'revision-ready');
+  const firstVersion=intake('ready',2,'private-first-version'),secondVersion=intake('ready',3,'private-second-version');
   let first=true,release,failDiscussion=false;
   const gate=new Promise(resolve=>release=resolve),requests=[];
   await p.route('**/api/**',async route=>{
@@ -33,11 +38,11 @@ test('prompt, immutable regeneration, truthful backend model receipts, old proje
     const req=route.request().postDataJSON();requests.push(req);
     if(req.action==='discuss'){
       if(failDiscussion)return route.fulfill({status:502,json:{error:'设计服务暂时不可用。'}});
-      if(first){first=false;await gate;return route.fulfill({json:{decision:'ask',question,options:['光提醒','振动提醒']}})}
-      return route.fulfill({json:{decision:'ready',options:[],question:''}});
+      if(first){first=false;await gate;return route.fulfill({json:{decision:'ask',question,options:['光提醒','振动提醒'],intake:asked}})}
+      return route.fulfill({json:{decision:'ready',options:[],question:'',intake:req.baseDesign?revised:ready}});
     }
     const answer=req.baseDesign?{...fixture,name:'第二个版本',generation:{provider:'openai-api',modelId:'model-returned',modelSource:'response'}}:{...fixture,generation:{provider:'local-codex',modelId:'model-config',modelSource:'configured'}};
-    return route.fulfill({json:{design:answer}});
+    return route.fulfill({json:{design:answer,revisionIntake:req.baseDesign?secondVersion:firstVersion}});
   });
   await p.goto(url);await p.locator('#selected-model:not([hidden])').waitFor();
   assert.match(await p.locator('#selected-model').innerText(),/请求模型：model-config/);
@@ -54,14 +59,37 @@ test('prompt, immutable regeneration, truthful backend model receipts, old proje
   await p.locator('.project-origin > summary').click();
   assert.match(await p.locator('.model-stamp').innerText(),/本机 Codex.*请求指定模型：model-config.*未披露/);
   assert.deepEqual(requests.map(r=>r.action),['discuss','discuss','generate']);
+  assert.deepEqual(requests.map(r=>r.intake),[undefined,asked,ready]);
+  assert.ok(requests.every(r=>!Object.hasOwn(r,'revisionIntake')));
   assert.equal(requests.at(-1).conversation.at(-1).text,'光提醒');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('formbench.consumer.guest.v1')||'[]').length===1);
+  const savedFirst=await p.evaluate(()=>JSON.parse(localStorage.getItem('formbench.consumer.guest.v1'))[0]);
+  assert.deepEqual(savedFirst.iteration.revisionIntake,firstVersion);
+  assert.ok(!JSON.stringify(savedFirst.design).includes(firstVersion.receipt));
+  await p.reload();await p.getByRole('button',{name:'我的项目'}).click();
+  await p.locator('dialog button').filter({hasText:fixture.name}).click();
   await p.locator('#revision-prompt').fill('灯光减弱一半');await p.locator('#revise-design').click();
   await p.getByRole('heading',{name:'第二个版本',exact:true}).first().waitFor();
   await p.locator('.project-origin > summary').click();
   assert.match(await p.locator('.model-stamp').innerText(),/响应模型：model-returned/);
   const revision=requests.at(-1);assert.equal(revision.action,'generate');assert.equal(revision.prompt,prompt);
+  assert.equal(requests.at(-2).action,'discuss');
+  assert.deepEqual(requests.slice(-2).map(r=>r.intake),[undefined,revised]);
+  assert.deepEqual(requests.slice(-2).map(r=>r.revisionIntake),[firstVersion,undefined]);
+  assert.ok(!JSON.stringify(revision.baseDesign).includes(firstVersion.receipt));
   assert.equal(revision.baseDesign.parts[0].name,'控制板');assert.equal(revision.discussionStart,2);assert.equal(revision.conversation.at(-1).text,'灯光减弱一半');
   await p.waitForFunction(()=>JSON.parse(localStorage.getItem('formbench.consumer.guest.v1')||'[]').length===2);
+  const savedVersions=await p.evaluate(()=>JSON.parse(localStorage.getItem('formbench.consumer.guest.v1')));
+  assert.deepEqual(savedVersions.find(r=>r.design.name==='第二个版本').iteration.revisionIntake,secondVersion);
+  assert.deepEqual(savedVersions.find(r=>r.design.name===fixture.name)?.iteration?.revisionIntake,firstVersion);
+  await p.locator('#back').click();failDiscussion=true;
+  await p.locator('#wish').fill('给门口做一个新的提示装置');await p.locator('#generate').click();
+  await p.getByRole('alert').filter({hasText:'设计服务暂时不可用。'}).waitFor();
+  assert.equal(requests.at(-1).prompt,'给门口做一个新的提示装置');
+  assert.equal(requests.at(-1).action,'discuss');assert.equal(requests.at(-1).intake,undefined);
+  assert.ok(!Object.hasOwn(requests.at(-1),'revisionIntake'));
+  await p.locator('#cancel-discussion').click();failDiscussion=false;
+  await p.getByRole('button',{name:'我的项目'}).click();await p.locator('dialog button').filter({hasText:'第二个版本'}).click();
   await p.locator('#previous-version').click();await p.getByRole('heading',{name:'触摸盒',exact:true}).first().waitFor();
   await p.evaluate(()=>{const a=JSON.parse(localStorage.getItem('formbench.consumer.guest.v1'));delete a[0].design.generation;delete a[0].iteration;a[0].design.parts[0].sizeMm=null;localStorage.setItem('formbench.consumer.guest.v1',JSON.stringify(a))});
   await p.locator('#back').click();await p.getByRole('button',{name:'我的项目'}).click();await p.locator('dialog button').filter({hasText:'第二个版本'}).click();
@@ -69,6 +97,7 @@ test('prompt, immutable regeneration, truthful backend model receipts, old proje
   assert.match(await p.locator('.model-stamp').innerText(),/未记录/);await p.locator('[data-cc-status]').getByText(/尺寸|需要/).waitFor();
   failDiscussion=true;await p.locator('#revision-prompt').fill('声音轻一点');await p.locator('#revise-design').click();
   await p.getByRole('alert').filter({hasText:'设计服务暂时不可用。'}).waitFor();
+  assert.equal(requests.at(-1).action,'discuss');assert.ok(!Object.hasOwn(requests.at(-1),'revisionIntake'));
   await p.locator('#cancel-discussion').click();assert(!(await p.locator('#revise-design').isDisabled()));
   assert.equal(await p.locator('#revision-prompt').inputValue(),'声音轻一点');await p.locator('#back').click();
   await p.getByRole('button',{name:'状态灯示例'}).click();await p.locator('#geometry-state[data-phase=ready]').waitFor();
@@ -270,7 +299,7 @@ async function runSelectionWorkbench(t){
    return route.fulfill({status:res.status,contentType:res.headers.get('content-type'),body:Buffer.from(await res.arrayBuffer())});
   }
   assert.equal(u.origin,local);
-  if(u.pathname==='/api/capabilities')return route.fulfill({json:{ai:true,aiProvider:'openai-api',aiModel:sol,designJobs:true,
+  if(u.pathname==='/api/capabilities')return route.fulfill({json:{ai:true,aiProvider:'openai-api',aiModel:sol,designJobs:true,...state.capabilities,
    designProviders:[{id:'openai-api',model:sol,models:apiModels},{id:'local-codex',model:sol,effort:state.codexEffort,models:state.models}]}});
   if(['/api/design','/api/design-jobs'].includes(u.pathname)){
    const data=request.postDataJSON();
@@ -297,6 +326,215 @@ async function selectionValues(page){
 function enabledChoices(page,id){
  return page.locator('#run-'+id+' option:not([disabled])').evaluateAll(options=>options.map(o=>o.value));
 }
+
+const durableOwner='a'.repeat(64);
+const uuidV4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const postsTo=path=>req=>req.method()==='POST'&&new URL(req.url()).pathname===path;
+
+test('durable intake replays the exact photographed answer after disconnect and refresh, then cancels a fresh draft',async t=>{
+ const {context,local,state}=await runSelectionWorkbench(t);
+ state.capabilities={intakeResume:'durable',intakeResumeOwner:durableOwner,designImages:true};
+ state.complete=true;
+ const page=await context.newPage();
+ const prompt='按照片做一个桌面提醒灯',nextPrompt='做一个安静的桌面计时器';
+ const question='你希望怎样收到提醒？',answer='灯光渐亮';
+ const asked=intake('ask',0,'photo-question'),ready=intake('ready',2,'photo-answer');
+ const initial=[],answered=[],starts=[],cancels=[],newDrafts=[];
+ const release=Promise.withResolvers(),finishCancelled=Promise.withResolvers();
+ await page.route('**/api/**',async route=>{
+  const req=route.request();
+  if(postsTo('/api/intake-cancel')(req)){
+   cancels.push(req.postData());return route.fulfill({json:{cancelled:true}});
+  }
+  if(postsTo('/api/design-jobs')(req))starts.push(req.postDataJSON());
+  if(!postsTo('/api/design')(req))return route.fallback();
+  const body=req.postDataJSON();
+  assert.equal(body.action,'discuss');
+  if(body.prompt===nextPrompt){
+   newDrafts.push(req.postData());
+   await finishCancelled.promise;
+   return route.fulfill({json:{decision:'ready',intake:ready}}).catch(()=>{});
+  }
+  assert.equal(body.prompt,prompt);
+  if(!body.conversation.length){
+   initial.push(req.postData());
+   if(initial.length===1)return route.fulfill({status:504,json:{error:'访谈响应超时'}});
+   return route.fulfill({json:{decision:'ask',question,options:[answer],intake:asked}});
+  }
+  answered.push(req.postData());
+  if(answered.length===1)return route.abort('connectionreset');
+  if(answered.length===2){
+   await release.promise;
+   return route.abort().catch(()=>{});
+  }
+  return route.fulfill({json:{decision:'ready',intake:ready}});
+ });
+ await page.goto(local+'/?new=1');
+ const photoBase64=await page.evaluate(()=>{
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
+  canvas.getContext('2d').fillRect(0,0,16,16);return canvas.toDataURL().split(',')[1];
+ });
+ await page.locator('#new-design-images:not([disabled])').setInputFiles({name:'lamp.png',mimeType:'image/png',buffer:Buffer.from(photoBase64,'base64')});
+ await page.getByRole('img',{name:'参考照片 1'}).waitFor();
+ await page.locator('#wish').fill(prompt);await page.locator('#generate').click();
+ const group=page.getByRole('group',{name:question});
+ await group.waitFor();
+ assert.equal(initial.length,2);assert.equal(initial[1],initial[0]);
+ const first=JSON.parse(initial[0]);
+ assert.equal(first.intakeOwner,durableOwner);
+ assert.match(first.intakeSessionId,uuidV4);assert.match(first.intakeTurnId,uuidV4);
+ assert.match(first.images[0].dataUrl,/^data:image\/jpeg;base64,/);
+ await page.reload();await group.waitFor();
+ assert.equal(await page.locator('#wish').inputValue(),prompt);
+ assert.equal(initial.length,2,'the saved question can be answered without repeating its request');
+ await group.getByRole('radio',{name:answer}).check();
+ let answerRequests=0;
+ const retry=page.waitForRequest(req=>postsTo('/api/design')(req)&&req.postDataJSON().conversation.length>0&&++answerRequests===2);
+ await page.getByRole('button',{name:'提交回答'}).click();await retry;
+ try{await page.reload();}finally{release.resolve();}
+ await page.locator('#project:not([hidden])').waitFor();
+ assert.equal(answered.length,3);
+ assert.ok(answered.every(raw=>raw===answered[0]),'retries preserve the exact serialized question, answer and picture');
+ const responseBody=JSON.parse(answered[0]);
+ assert.equal(responseBody.intakeOwner,first.intakeOwner);
+ assert.equal(responseBody.intakeSessionId,first.intakeSessionId);assert.deepEqual(responseBody.intake,asked);
+ assert.match(responseBody.intakeTurnId,uuidV4);assert.notEqual(responseBody.intakeTurnId,first.intakeTurnId);
+ assert.deepEqual(responseBody.images,first.images);
+ assert.equal(responseBody.conversation.length,2);assert.match(responseBody.conversation[0].text,/你希望怎样收到提醒/);
+ assert.deepEqual(responseBody.conversation[1],{role:'user',text:answer});
+ assert.equal(starts.length,1);assert.deepEqual(starts[0].intake,ready);
+ for(const field of ['intakeOwner','intakeSessionId','intakeTurnId'])assert.ok(!Object.hasOwn(starts[0],field),field);
+ assert.deepEqual(starts[0].images,first.images);assert.deepEqual(starts[0].conversation,responseBody.conversation);
+ await page.locator('#back').click();await page.locator('#wish').fill(nextPrompt);
+ const freshStart=page.waitForRequest(postsTo('/api/design'));
+ await page.locator('#generate').click();const next=(await freshStart).postDataJSON();
+ assert.match(next.intakeSessionId,uuidV4);assert.notEqual(next.intakeSessionId,first.intakeSessionId);
+ assert.deepEqual(next.conversation,[]);assert.equal(next.intake,undefined);
+ const stopped=page.waitForResponse(res=>postsTo('/api/intake-cancel')(res.request()));
+ try{await page.locator('#cancel-discussion').click();await stopped;}finally{finishCancelled.resolve();}
+ assert.deepEqual(cancels,[newDrafts[0]]);
+ await page.reload();await page.locator('#generate:not([disabled])').waitFor();
+ assert.equal(await group.count(),0);assert.equal(newDrafts.length,1);assert.equal(starts.length,1);
+});
+
+test('durable intake does not submit a second job when reloaded before the first job ID arrives',async t=>{
+ const {context,local,state}=await runSelectionWorkbench(t);
+ state.capabilities={intakeResume:'durable',intakeResumeOwner:durableOwner};
+ const page=await context.newPage(),discussions=[],jobs=[],release=Promise.withResolvers();
+ const ready=intake('ready',0,'waiting-for-job-id');
+ await page.route('**/api/design',route=>{
+  discussions.push(route.request().postDataJSON());
+  return route.fulfill({json:{decision:'ready',intake:ready}});
+ });
+ await page.route('**/api/design-jobs',async route=>{
+  jobs.push(route.request().postDataJSON());
+  await release.promise;return route.abort().catch(()=>{});
+ });
+ await page.goto(local+'/?new=1');await page.locator('#wish').fill('做一个门口提醒器');
+ const started=page.waitForRequest(postsTo('/api/design-jobs'));
+ try{
+  await page.locator('#generate').click();await started;await page.reload();
+  const panel=page.locator('#entry-conversation');
+  await panel.getByRole('alert').filter({hasText:'此前已开始生成，暂未收到任务编号'}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'重试',exact:true}).count(),0);
+  await assert.rejects(page.waitForRequest(postsTo('/api/design-jobs'),{timeout:1600}),{name:'TimeoutError'});
+  assert.deepEqual(discussions.map(req=>req.action),['discuss']);
+  assert.deepEqual(jobs.map(req=>[req.action,req.intake]),[['generate',ready]]);
+ }finally{release.resolve();}
+});
+
+test('durable intake limits automatic retries and keeps terminal or unavailable interviews paused on reload',async t=>{
+ const {context,local,state,requests}=await runSelectionWorkbench(t);
+ const cases=[
+  {label:'durable 504 exhausts two automatic retries',capability:'durable',status:504,count:3},
+  {label:'durable 524 proxy timeout triggers a bounded retry',capability:'durable',status:524,count:3},
+  {label:'durable 504 marked nonretryable stays paused',capability:'durable',status:504,retryable:false,count:1},
+  {label:'durable billing action is terminal',capability:'durable',status:429,actionRequired:'api-billing',count:1},
+  {label:'durable 403 is terminal',capability:'durable',status:403,count:1},
+  {label:'unavailable runtime leaves a 504 for manual retry',capability:'unavailable',status:504,count:1}
+ ];
+ for(const {label,capability,status,actionRequired,retryable,count} of cases)await t.test(label,async()=>{
+  state.capabilities={intakeResume:capability,...(capability==='durable'?{intakeResumeOwner:durableOwner}:{})};
+  const page=await context.newPage(),sent=[],releaseRetry=Promise.withResolvers();
+  try{
+   await page.route('**/api/design',async route=>{
+    sent.push(route.request().postData());
+    if(count===3&&sent.length===2){
+     await releaseRetry.promise;return route.abort().catch(()=>{});
+    }
+    return route.fulfill({status,json:{error:label,...(actionRequired?{actionRequired}:{}),...(retryable===undefined?{}:{retryable})}});
+   });
+   await page.goto(local+'/?new=1');
+   let seen=0;
+   const inFlight=count===3?page.waitForRequest(req=>postsTo('/api/design')(req)&&++seen===2):null;
+   await page.locator('#wish').fill('制作一个收纳提醒装置');await page.locator('#generate').click();
+   if(inFlight){await inFlight;await page.reload();releaseRetry.resolve();}
+   await page.locator('#entry-conversation [role=alert]').filter({hasText:label}).waitFor();
+   assert.equal(sent.length,count);assert.ok(sent.every(raw=>raw===sent[0]));
+   if(count===1)await assert.rejects(page.waitForRequest(postsTo('/api/design'),{timeout:1600}),{name:'TimeoutError'});
+   await page.reload();await page.waitForLoadState('networkidle');
+   if(capability==='durable'&&!actionRequired)await page.getByRole('button',{name:'重试',exact:true}).waitFor();
+   await assert.rejects(page.waitForRequest(postsTo('/api/design'),{timeout:1600}),{name:'TimeoutError'});
+   assert.equal(sent.length,count,'reloading cannot reset the automatic retry allowance');
+   assert.deepEqual(requests,[]);
+  }finally{releaseRetry.resolve();await page.close();}
+ });
+});
+
+test('durable intake can manually resume an interrupted last attempt with the same turn',async t=>{
+ const {context,local,state}=await runSelectionWorkbench(t);
+ state.capabilities={intakeResume:'durable',intakeResumeOwner:durableOwner};
+ const page=await context.newPage(),sent=[],release=Promise.withResolvers();
+ const question='提醒音量应该多大？';
+ await page.route('**/api/design',async route=>{
+  sent.push(route.request().postData());
+  if(sent.length<3)return route.fulfill({status:504,json:{error:'超时'}});
+  if(sent.length===3){await release.promise;return route.abort().catch(()=>{});}
+  return route.fulfill({json:{decision:'ask',question,options:['安静'],intake:intake('ask',0,'manual-retry')}});
+ });
+ await page.goto(local+'/?new=1');await page.locator('#wish').fill('做一个轻声的桌面提醒器');
+ let count=0;
+ const lastAttempt=page.waitForRequest(req=>postsTo('/api/design')(req)&&++count===3);
+ await page.locator('#generate').click();
+ try{await lastAttempt;await page.reload();}finally{release.resolve();}
+ const retry=page.getByRole('button',{name:'重试',exact:true});await retry.waitFor();assert.equal(sent.length,3);
+ await retry.click();await page.getByRole('group',{name:question}).waitFor();
+ assert.equal(sent.length,4);assert.ok(sent.every(raw=>raw===sent[0]));
+});
+
+test('durable intake restores a saved question only for the same service owner',async t=>{
+ const {context,local,state}=await runSelectionWorkbench(t);
+ state.capabilities={intakeResume:'durable',intakeResumeOwner:durableOwner};
+ const page=await context.newPage(),writes=[];
+ const question='你会在哪个房间使用？';
+ await page.route('**/api/design',route=>{
+  writes.push(route.request().postDataJSON());
+  return route.fulfill({json:{decision:'ask',question,options:['书房'],intake:intake('ask',0,'owner-question')}});
+ });
+ await page.goto(local+'/?new=1');
+ const prior='用灯光提醒我出门前检查窗户';
+ await page.locator('#wish').fill(prior);await page.locator('#generate').click();
+ const group=page.getByRole('group',{name:question});await group.waitFor();
+ const reconnect=Promise.withResolvers();let capabilityReads=0,seen=0;
+ await page.route('**/api/capabilities',async route=>{
+  if(++capabilityReads===1)return route.abort('connectionreset');
+  await reconnect.promise;return route.fallback();
+ });
+ const recheck=page.waitForRequest(req=>req.method()==='GET'&&new URL(req.url()).pathname==='/api/capabilities'&&++seen===2);
+ try{
+  await page.reload();await recheck;
+  assert.equal(await group.count(),0,'private questions wait for a verified service owner');
+ }finally{reconnect.resolve();}
+ await group.waitFor();assert.equal(await page.locator('#wish').inputValue(),prior);
+ assert.equal(writes.length,1,'recovering the owner restores the saved question without resubmitting it');
+ state.capabilities.intakeResumeOwner='b'.repeat(64);
+ await page.reload();await page.locator('#generate:not([disabled])').waitFor();
+ assert.equal(await group.count(),0);assert.equal(await page.locator('#wish').inputValue(),'');
+ const next='设计一个新的落地灯';await page.locator('#wish').fill(next);await page.locator('#generate').click();
+ await group.waitFor();assert.deepEqual(writes.map(body=>body.prompt),[prior,next]);
+ assert.match(writes[0].intakeSessionId,uuidV4);assert.match(writes[1].intakeSessionId,uuidV4);
+ assert.notEqual(writes[0].intakeSessionId,writes[1].intakeSessionId);assert.equal(writes[1].intake,undefined);
+});
 test('legacy Luna deep link hands off a native run selection and preserves it across reload and revision',async t=>{
  const {context,pages,local,requests,state,id}=await runSelectionWorkbench(t);
  const publicPage=await context.newPage();await publicPage.goto(pages+'/?new=1#provider=local-codex-luna-max');
@@ -379,6 +617,61 @@ test('an idle workbench updates in place when a deep link switches from an unava
  assert.deepEqual(requests.map(r=>r.selection),Array(2).fill({provider:'openai-api'}));
 });
 
+test('a completed job link restores the original conversation and private receipt for a durable intake revision after reload',async t=>{
+ const {context,local,id,state}=await runSelectionWorkbench(t),page=await context.newPage();
+ state.capabilities={intakeResume:'durable',intakeResumeOwner:durableOwner};
+ const prompt='我想做一个不打扰室友的提醒灯。',change='把灯放低一点。',question='你平时会坐在哪里看灯？';
+ const conversation=[
+  {role:'assistant',text:'希望提醒谁？',topic:'outcome'},
+  {role:'user',text:'提醒我自己。'}
+ ];
+ const prior=intake('ready',2,'completed-job-private'),asked=intake('ask',3,'reopened-job-ask');
+ const ready=intake('ready',5,'reopened-job-ready'),successor=intake('ready',5,'revised-job-private');
+ const reads=[],writes=[],jobs='/api/design-jobs',release=Promise.withResolvers();
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()==='GET'&&url.pathname===jobs+'/'+id){
+   reads.push(url.search);
+   const extras=url.searchParams.get('revision')==='1'?{conversation,revisionIntake:prior}:{};
+   return route.fulfill({json:{id,status:'complete',provider:'openai-api',prompt,design:fixture,...extras}});
+  }
+  if(req.method()==='POST'&&['/api/design',jobs].includes(url.pathname)){
+   const body=req.postDataJSON();writes.push({path:url.pathname,body});
+   if(url.pathname===jobs)return route.fulfill({json:{id:'12345678-89ab-cdef-0123-456789abcdef',
+    status:'complete',design:{...fixture,name:'灯位调整版'},revisionIntake:successor}});
+   if(writes.length===1){await release.promise;return route.abort().catch(()=>{});}
+   if(!body.intake)return route.fulfill({json:{decision:'ask',question,options:['靠窗','靠门'],intake:asked}});
+   return route.fulfill({json:{decision:'ready',intake:ready}});
+  }
+  return route.fallback();
+ });
+ await page.goto(local+'/?job='+id);
+ await page.locator('#project:not([hidden])').waitFor();
+ assert.deepEqual(reads,['?revision=1']);assert.deepEqual(writes,[]);
+ await page.locator('.iteration-history summary').click();
+ assert.ok((await page.locator('.iteration-history ol').innerText()).includes(conversation[1].text));
+ const initial=page.waitForRequest(postsTo('/api/design'));
+ await page.locator('#revision-prompt').fill(change);await page.locator('#revise-design').click();
+ try{await initial;await page.reload();}finally{release.resolve();}
+ await page.locator('#revision-conversation').getByRole('group',{name:question}).waitFor();
+ assert.equal(await page.locator('#revision-prompt').inputValue(),change);
+ assert.deepEqual(writes.map(w=>w.path),['/api/design','/api/design']);
+ const first=writes[0].body;
+ assert.deepEqual(writes[1].body,first);assert.match(first.intakeSessionId,uuidV4);assert.match(first.intakeTurnId,uuidV4);
+ assert.equal(first.action,'discuss');assert.equal(first.prompt,prompt);
+ assert.deepEqual(first.revisionIntake,prior);assert.ok(!Object.hasOwn(first,'intake'));
+ assert.deepEqual(first.conversation,[...conversation,{role:'user',text:change}]);
+ assert.equal(first.discussionStart,conversation.length);
+ await page.getByRole('radio',{name:'靠窗',exact:true}).check();
+ await page.getByRole('button',{name:'提交回答'}).click();
+ await page.getByRole('heading',{name:'灯位调整版',exact:true}).first().waitFor();
+ assert.deepEqual(writes.slice(2).map(w=>[w.path,w.body.action]),[['/api/design','discuss'],[jobs,'generate']]);
+ assert.deepEqual(writes.slice(2).map(w=>w.body.intake),[asked,ready]);
+ assert.ok(writes.slice(2).every(w=>!Object.hasOwn(w.body,'revisionIntake')));
+ assert.deepEqual(writes[2].body.conversation,writes[3].body.conversation);
+ assert.ok(!JSON.stringify(writes[3].body).includes(prior.receipt));
+});
+
 test('resuming a legacy Luna project migrates its next revision without changing the new-project default',async t=>{
  const {context,local,id,state,requests}=await runSelectionWorkbench(t);
  state.complete=true;state.selected={provider:'local-codex-luna-max'};
@@ -414,13 +707,64 @@ test('the service default and a specifically selected model use their respective
  assert.deepEqual(requests.slice(2).map(r=>r.selection),Array(2).fill({provider:'local-codex'}));
 });
 
+test('an unresolved interview keeps the reason visible and can return to editing or retry research before creating a job',async t=>{
+ const {context,local,state}=await runSelectionWorkbench(t);
+ state.complete=true;
+ const page=await context.newPage(),writes=[];
+ const prompt='帮我设计一个放在玄关的提示装置',edited=prompt+'，不要占用鞋柜';
+ const message='还没有找到能核对尺寸的资料。',started=Promise.withResolvers(),gate=Promise.withResolvers();
+ const unresolved={...intake('unresolved',0,'research-pending'),researchStatus:'unresolved'};
+ const ready=intake('ready',0,'research-complete');
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname;
+  if(req.method()==='POST'&&['/api/design','/api/design-jobs'].includes(path)){
+   const data=req.postDataJSON();writes.push({path,data});
+   if(path==='/api/design'&&data.action==='discuss'){
+    if(data.intake){started.resolve();await gate.promise;return route.fulfill({json:{decision:'ready',intake:ready}});}
+    return route.fulfill({json:{decision:'unresolved',message,intake:unresolved}});
+   }
+  }
+  return route.fallback();
+ });
+ await page.goto(local+'/?new=1');await page.locator('#wish').fill(prompt);await page.locator('#generate').click();
+ const panel=page.locator('#entry-conversation');
+ const research=panel.getByRole('button',{name:'重新查找',exact:true});
+ const edit=panel.getByRole('button',{name:'返回编辑',exact:true});
+ await panel.getByText(message,{exact:true}).waitFor();
+ assert.ok(await research.isVisible());assert.ok(await edit.isVisible());
+ assert.equal(await panel.getByRole('button',{name:'按现有需求开始',exact:true}).count(),0);
+ assert.deepEqual(writes.map(({data})=>data.action),['discuss']);
+ await edit.click();assert.equal(await page.locator('#wish').inputValue(),prompt);
+ assert.ok(await page.locator('#wish').isEditable());assert.equal(await research.count(),0);
+ await page.locator('#wish').fill(edited);await page.locator('#generate').click();
+ await panel.getByText(message,{exact:true}).waitFor();
+ assert.deepEqual(writes.map(({data})=>[data.prompt,data.intake]),[[prompt,undefined],[edited,undefined]]);
+ const retryRequest=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/design');
+ await research.click();
+ try{
+  const retried=(await retryRequest).postDataJSON();
+  assert.match(retried.intakeTurnId,uuidV4);assert.notEqual(retried.intakeTurnId,writes[1].data.intakeTurnId);
+  assert.deepEqual(retried,{...writes[1].data,intake:unresolved,intakeTurnId:retried.intakeTurnId});
+  await started.promise;
+  assert.deepEqual(writes.map(({path,data})=>[path,data.action]),Array(3).fill(['/api/design','discuss']));
+ }finally{gate.resolve();}
+ await page.locator('#project:not([hidden])').waitFor();
+ assert.deepEqual(writes.map(({path,data})=>[path,data.action]),[
+  ['/api/design','discuss'],['/api/design','discuss'],['/api/design','discuss'],['/api/design-jobs','generate']
+ ]);
+ assert.equal(writes[3].data.prompt,edited);
+ assert.deepEqual(writes[3].data.intake,ready);
+});
+
 test('retry resumes the failed design job once and preserves the interview across reload',async t=>{
  const {context,local,id}=await runSelectionWorkbench(t);
  const page=await context.newPage(),jobs='/api/design-jobs',job=jobs+'/'+id;
  const prompt='在书桌上放一个安静的提醒灯',question='你想用什么方式提醒？',answer='暖色灯光';
+ const asked=intake('ask',0,'job-ask'),ready=intake('ready',2,'job-ready');
+ const nextRevision=intake('ready',2,'private-job-version');
  const writes=[],reads=[],key='formbench.design.pending.v1';
  const selection={provider:'auto',model:sol,effort:'max'};
- let status='failed',retryCalls=0,release;
+ let status='failed',retryCalls=0,answerAttempts=0,release;
  const gate=new Promise(resolve=>{release=resolve});
  await page.route('**/api/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname;
@@ -428,7 +772,9 @@ test('retry resumes the failed design job once and preserves the interview acros
    const data=req.postDataJSON();writes.push({path,data});
    if(path==='/api/design'){
     if(writes.length===1)return route.fulfill({status:503,json:{error:'需求访谈暂时无法连接。'}});
-    return route.fulfill({json:data.conversation.length?{decision:'ready'}:{decision:'ask',question,options:[answer]}});
+    if(!data.conversation.length)return route.fulfill({json:{decision:'ask',question,options:[answer],intake:asked}});
+    if(++answerAttempts===1)return route.fulfill({status:503,json:{error:'回答暂时未送达。'}});
+    return route.fulfill({json:{decision:'ready',intake:ready}});
    }
    if(path===jobs)return route.fulfill({status:202,json:{id,status:'running',progress:{stage:'sourcing'}}});
    retryCalls++;if(retryCalls===1){
@@ -439,7 +785,7 @@ test('retry resumes the failed design job once and preserves the interview acros
   }
   if(path===job&&req.method()==='GET'){
    reads.push(status);
-   return route.fulfill({json:{id,status,...(status==='failed'?{error:'所选服务暂时无法生成。',repairCandidate:{design:fixture,issues:['上一次已保存的草稿。']}}:{design:fixture})}});
+   return route.fulfill({json:{id,status,...(status==='failed'?{error:'所选服务暂时无法生成。',repairCandidate:{design:fixture,issues:['上一次已保存的草稿。']}}:{design:fixture,revisionIntake:nextRevision})}});
   }
   return route.fallback();
  });
@@ -447,12 +793,22 @@ test('retry resumes the failed design job once and preserves the interview acros
  await page.locator('#wish').fill(prompt);await page.locator('#generate').click();
  const retry=page.getByRole('button',{name:'重试',exact:true});
  const skip=page.getByRole('button',{name:'按现有需求开始',exact:true});
- await skip.waitFor();await retry.click();
+ await page.getByText('需求访谈暂时无法连接。',{exact:true}).waitFor();
+ assert.equal(await skip.count(),0);
+ assert.deepEqual(writes.map(w=>w.path),['/api/design']);
+ await retry.click();
  await page.getByRole('radio',{name:answer,exact:true}).check();await page.getByRole('button',{name:'提交回答'}).click();
+ await page.getByText('回答暂时未送达。',{exact:true}).waitFor();
+ assert.equal(await skip.count(),0);
+ assert.deepEqual(writes.map(w=>w.path),['/api/design','/api/design','/api/design']);
+ assert.deepEqual(writes.map(w=>w.data.intake),[undefined,undefined,asked]);
+ await retry.click();
  await page.getByText('所选服务暂时无法生成。',{exact:true}).waitFor();
  assert.equal(await skip.count(),0);
  const saved=await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
  assert.equal(saved.id,id);assert.equal(saved.input.prompt,prompt);
+ assert.deepEqual(writes.filter(w=>w.path==='/api/design').map(w=>w.data.intake),[undefined,undefined,asked,asked]);
+ assert.deepEqual(saved.input.intake,ready);
  assert.deepEqual(saved.input.conversation.at(-1),{role:'user',text:answer});
  assert.deepEqual(writes.filter(w=>w.path===jobs).map(w=>w.data),[saved.input]);
  const before=writes.length,readBefore=reads.length;
@@ -470,10 +826,13 @@ test('retry resumes the failed design job once and preserves the interview acros
  release();await page.locator('#project:not([hidden])').waitFor();
  assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),null);
  assert.equal(reads.at(-1),'complete');
- assert.deepEqual(writes.map(w=>w.path),['/api/design','/api/design','/api/design',jobs,job+'/retry',job+'/retry']);
+ assert.deepEqual(writes.map(w=>w.path),['/api/design','/api/design','/api/design','/api/design',jobs,job+'/retry',job+'/retry']);
  assert.deepEqual(writes.slice(-2).map(w=>w.data),[{},{}]);
  await page.waitForFunction(({selection,answer})=>{
   return JSON.parse(localStorage.getItem('formbench.consumer.guest.v1')||'[]').some(({iteration:i})=>
    i?.policy===selection.provider&&i.model===selection.model&&i.effort===selection.effort&&i.conversation.at(-1)?.text===answer);
  },{selection,answer});
+ const fromJob=await page.evaluate(()=>JSON.parse(localStorage.getItem('formbench.consumer.guest.v1'))[0]);
+ assert.deepEqual(fromJob.iteration.revisionIntake,nextRevision);
+ assert.ok(!JSON.stringify(fromJob.design).includes(nextRevision.receipt));
 });

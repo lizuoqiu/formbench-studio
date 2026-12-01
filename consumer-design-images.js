@@ -86,6 +86,7 @@ export function photoPicker(form,id,capabilities,initial=[]){
   refresh:render,
   lock(value){busy=value;render()},
   message(value){message=value;render()},
+  restore(saved){selection++;pending=Promise.resolve();photos=saved.map(({dataUrl})=>({dataUrl}));loading=false;error='';message='';render()},
   clear(){selection++;pending=Promise.resolve();photos=[];loading=false;error='';message='';render()},
   async selected(){
    await pending;

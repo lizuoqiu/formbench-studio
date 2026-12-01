@@ -6,6 +6,7 @@ import {mainLocalModel} from './model-settings.mjs';
 import {modelOptions} from './run-model-catalog.mjs';
 import {assertModelSupported,requestedRun,selectedProvider,validateProviders} from './run-profile.mjs';
 import {readDesignPayload} from './design-conversation.mjs';
+import {discussionBudget} from './intake-research.mjs';
 const bundled='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 function binary(env){const path=env.FORMBENCH_LOCAL_CODEX_BIN||bundled;if(!isAbsolute(path))return null;try{accessSync(path,constants.X_OK);return path;}catch{return null;}}
 const problem=(message,status)=>Object.assign(new Error(message),{status});
@@ -80,13 +81,19 @@ export function quotaRoute(policy,current,result,env,previousApiFailure=false,pi
  return null;
 }
 export async function routedDiscussion(request,env,{run,sink}={}){
+ const started=Date.now();
  const {input,text:body}=await readDesignPayload(request);
  const profile=checkChoice(input,env,request.headers.get('X-Formbench-Provider'));
  const {policy}=profile;
  let provider=initialProvider(policy,env),previousApiFailure;
  for(;;){
-   const r=new Request(request.url,{method:request.method,headers:request.headers,signal:request.signal,body});
-   const out=await run(r,providerEnv(provider,env,undefined,policy,profile));
+   const scoped=providerEnv(provider,env,undefined,policy,profile);
+   // A handoff may qualify for the local research budget, but time already
+   // spent on the API is part of that same request.
+   const remaining=discussionBudget(scoped).total-(Date.now()-started);
+   const signal=input.action==='discuss'?AbortSignal.any([request.signal,AbortSignal.timeout(Math.max(1,remaining))]):request.signal;
+   const r=new Request(request.url,{method:request.method,headers:request.headers,signal,body});
+   const out=await run(r,scoped);
    if(out.ok){sink?.('discussion.finish',{provider,statusCode:out.status});return out;}
    const data=await out.clone().json().catch(()=>({})),route=quotaRoute(policy,provider,data,env,previousApiFailure,profile);
    if(route?.next){sink?.('provider.switch',{from:provider,to:route.next,reason:route.reason});previousApiFailure=route.reason;provider=route.next;continue;}
