@@ -1,3 +1,4 @@
+import {catalogConfigured} from './taobao-catalog.mjs';
 import {readTaobaoPurchase,applyTaobaoPurchase} from './taobao-part-offer.mjs';
 import {hardwareScopeInstructions} from './device-connection.mjs';
 import {packagingPage} from './bom-procurement.mjs';
@@ -343,12 +344,12 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
       if(useTaobao){
         // A resumed job can carry a previous market's identity, stock and bundle proof.
         const prior=record.procurement,session=dependencies.ordinaryLookups;
-        const sameRun=session&&session['taobao:'+key]===JSON.stringify([part.model,part.spec,part.selectedIdentity,part.qty]);
-        if(!prior||!sameRun){
-          const receipt=await readTaobaoPurchase(part,env,send,signal,dependencies.lookupMarket,dependencies.assessMarket);
-          applyTaobaoPurchase(record,receipt,part);
-          if(session)session['taobao:'+key]=JSON.stringify([part.model,part.spec,part.selectedIdentity,part.qty]);
-        }
+        const inputs=JSON.stringify([part.model,part.spec,part.selectedIdentity,part.qty]);
+        const configuredSince=prior?.status==='setup-required'&&catalogConfigured(env);
+        const reuse=prior&&session?.['taobao:'+key]===inputs&&!configuredSince;
+        const receipt=reuse?prior:await readTaobaoPurchase(part,env,send,signal,dependencies.lookupMarket,dependencies.assessMarket);
+        applyTaobaoPurchase(record,receipt,part);
+        if(session)session['taobao:'+key]=inputs;
         cache[key]=record;
       }
       // Try a focused, evidence-only repair here once, before spending time
