@@ -1,4 +1,4 @@
-import {searchTaobao,taobaoDetailUrl} from './taobao-catalog.mjs';
+import {catalogMessages,searchTaobao,taobaoDetailUrl} from './taobao-catalog.mjs';
 import {containsOrderCode} from './documented-part-identity.mjs';
 import {format,structuredCall} from './design-review.mjs';
 
@@ -25,7 +25,11 @@ export async function readTaobaoPurchase(part,env,send,signal,lookup=searchTaoba
   listings:result.candidates.slice(0,6).map(({title,url,offerUrl})=>({title,url,offerUrl}))};
  const code=part.selectedIdentity?.orderCode;
  const options=rows.map((r,i)=>({...r,i})).filter(r=>!code||containsOrderCode(r.options.join(' '),code)||containsOrderCode(r.title,code));
- if(!options.length)return receipt;
+ if(!options.length){
+  if(['permission-required','configuration-error','temporarily-unavailable'].includes(receipt.detailStatus))receipt.reason='已找到候选商品。'+catalogMessages[receipt.detailStatus];
+  else if(result.candidates.length)receipt.reason='已找到候选商品，具体订货规格尚未核实。';
+  return receipt;
+ }
  const input={model:part.model,spec:part.spec,identity:part.selectedIdentity,qty:part.qty||1,
   options:options.map(({title,i,options,stock,quantity})=>({row:i,title,options,stock,quantity}))};
  const choice=assess?await assess(input):(await structuredCall(send,env,signal,{

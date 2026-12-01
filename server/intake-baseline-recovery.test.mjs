@@ -30,6 +30,13 @@ const preload=`
  import {appendFileSync,readFileSync} from 'node:fs';
  const f=JSON.parse(readFileSync(process.env.TEST_CASE,'utf8'));
  globalThis.fetch=async(url,options)=>{
+  if(url==='https://eco.taobao.com/router/rest'){
+   const method=options.body.get('method');
+   if(method!=='taobao.tbk.dg.material.optional.upgrade')throw Error('Unexpected market read');
+   return Response.json({tbk_dg_material_optional_upgrade_response:{total_results:1,result_list:{map_data:[{
+    item_id:'opaque-1',item_basic_info:{user_type:0,title:'Acme D1 行程开关'},publish_info:{click_url:'//item.taobao.com/item.htm?id=111'}
+   }]}}});
+  }
   if(url!=='https://api.openai.com/v1/responses')throw Error('Unexpected outbound request: '+url);
   const body=JSON.parse(options.body),stage=body.text.format.name;
   const input=stage===f.repair?JSON.parse(body.input):undefined;
@@ -41,7 +48,11 @@ const preload=`
   else if(stage===f.repair){
    if(process.env.TEST_INTERRUPT==='yes')return Response.json({error:{code:'rate_limit_exceeded',message:'Rate limit reached for offline fixture'}},{status:429});
    value={patches:[{path:f.path,valueJson:JSON.stringify(f.replacement)}]};
-  }else if(stage===f.lookup){
+  }else if(stage==='hardware_intake_taobao_queries')value={queries:['展柜行程开关']};
+  else if(stage==='hardware_intake_supply_comparison')value={approaches:[{layout:'one-module',mechanism:'行程触点',optionIds:[],productForm:'stock-component',
+   softwareWork:'记录时间',hardwareToCheck:'触点输出',parts:[{manufacturer:'Acme',modelId:'D1',orderCode:'D1',role:'开盖',sourceUrl:'https://item.taobao.com/item.htm?id=111'}],
+   advantage:'直接检测',drawback:'需要安装',whyRankedHere:'简单'}],unconfirmed:[]};
+  else if(stage===f.lookup){
    value={candidates:[],reason:'该离线样例没有器件资料。'};
    events.push({type:'web_search_call',status:'completed',action:{type:'search',queries:['exhibit lid contact'],sources:[]}});
   }else throw Error('Unexpected model stage: '+stage);
@@ -60,8 +71,8 @@ async function fixture(t,setup){
  let child,exit;
  const stop=async()=>{if(child&&child.exitCode===null&&!child.signalCode){child.kill('SIGKILL');await exit;}};
  t.after(async()=>{await stop();await rm(root,{recursive:true,force:true});});
- const start=async interrupt=>{
-  const env={PATH:process.env.PATH,PORT:String(port),TEST_CASE:caseFile,TEST_CALLS:callsFile,TEST_INTERRUPT:interrupt?'yes':'no',
+ const start=async (interrupt,market=false)=>{
+  const env={...(market?{TAOBAO_APP_KEY:'test-app',TAOBAO_APP_SECRET:'test-secret',TAOBAO_ADZONE_ID:'321'}:{}),PATH:process.env.PATH,PORT:String(port),TEST_CASE:caseFile,TEST_CALLS:callsFile,TEST_INTERRUPT:interrupt?'yes':'no',
    FORMBENCH_LOAD_ENV:'0',FORMBENCH_INTAKE_DIR:dir,FORMBENCH_JOB_DIR:join(root,'jobs'),FORMBENCH_INTAKE_SECRET:'offline-signing-secret',
    FORMBENCH_ALLOW_LOCAL_CODEX:'0',OPENAI_MODEL:'offline-model',OPENAI_API_KEY:'offline-key',
    FORMBENCH_RUN_MODELS:JSON.stringify({'openai-api':[{id:'offline-model',efforts:['low'],defaultEffort:'low'}],'local-codex':[]})};
@@ -98,7 +109,11 @@ for(const scenario of [
   await f.stop();await f.start(false);
   const resumed=await f.post(),answer=await resumed.json();
   assert.equal(resumed.status,200,JSON.stringify(answer));assert.deepEqual(answer.intake.componentResearch.plan,correct);
-  const calls=await f.calls();assert.deepEqual(calls.map(c=>c.stage),[clarify,baseline,repair,repair,lookup]);
+  assert.equal(answer.intake.componentResearch.supplyComparison.status,'setup-required');
+  assert.equal((await f.checkpoint()).result,undefined);
+  await f.stop();await f.start(false,true);
+  const ready=await f.post();assert.equal(ready.status,200);assert.equal((await ready.json()).intake.componentResearch.supplyComparison.status,'candidates');
+  const calls=await f.calls();assert.deepEqual(calls.map(c=>c.stage),[clarify,baseline,repair,repair,'hardware_intake_taobao_queries','hardware_intake_supply_comparison',lookup]);
   for(const {input} of calls.filter(c=>c.stage===repair)){
    assert.deepEqual(input.draft,draft);assert.deepEqual(input.issues,saved.issues);assert.deepEqual(input.requirements,requirements);
   }

@@ -252,7 +252,7 @@ export async function findProducts(part){
     }
     if(!usable){
       const u=new URL(base.url);u.searchParams.delete('skuId');
-      unique.set(u.href,{url:u.href,title:base.title,requiresSelection:true,selectionNote:raw.variantStatus==='listed'?'已列规格的库存或数量不足':'规格待核对'});
+      unique.set(u.href,{url:u.href,title:base.title,requiresSelection:true,selectionNote:raw.variantStatus==='listed'?'已列规格的库存或数量不足':raw.variantStatus==='permission-required'?'当前应用未获商品详情权限':raw.variantStatus==='temporarily-unavailable'?'这次未能读到规格，可以稍后重试':'规格待核对'});
     }
   }
   const candidates=[...unique.values()];
