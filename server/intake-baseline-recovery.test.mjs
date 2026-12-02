@@ -72,7 +72,7 @@ async function fixture(t,setup){
  const stop=async()=>{if(child&&child.exitCode===null&&!child.signalCode){child.kill('SIGKILL');await exit;}};
  t.after(async()=>{await stop();await rm(root,{recursive:true,force:true});});
  const start=async (interrupt,market=false)=>{
-  const env={...(market?{TAOBAO_APP_KEY:'test-app',TAOBAO_APP_SECRET:'test-secret',TAOBAO_ADZONE_ID:'321'}:{}),PATH:process.env.PATH,PORT:String(port),TEST_CASE:caseFile,TEST_CALLS:callsFile,TEST_INTERRUPT:interrupt?'yes':'no',
+  const env={FORMBENCH_TAOBAO_BUYER_BROWSER:'0',...(market?{TAOBAO_APP_KEY:'test-app',TAOBAO_APP_SECRET:'test-secret',TAOBAO_ADZONE_ID:'321'}:{}),PATH:process.env.PATH,PORT:String(port),TEST_CASE:caseFile,TEST_CALLS:callsFile,TEST_INTERRUPT:interrupt?'yes':'no',
    FORMBENCH_LOAD_ENV:'0',FORMBENCH_INTAKE_DIR:dir,FORMBENCH_JOB_DIR:join(root,'jobs'),FORMBENCH_INTAKE_SECRET:'offline-signing-secret',
    FORMBENCH_ALLOW_LOCAL_CODEX:'0',OPENAI_MODEL:'offline-model',OPENAI_API_KEY:'offline-key',
    FORMBENCH_RUN_MODELS:JSON.stringify({'openai-api':[{id:'offline-model',efforts:['low'],defaultEffort:'low'}],'local-codex':[]})};

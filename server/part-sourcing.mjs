@@ -1,4 +1,4 @@
-import {catalogConfigured} from './taobao-catalog.mjs';
+import {marketConfigured} from './taobao-catalog.mjs';
 import {readTaobaoPurchase,applyTaobaoPurchase} from './taobao-part-offer.mjs';
 import {hardwareScopeInstructions} from './device-connection.mjs';
 import {packagingPage} from './bom-procurement.mjs';
@@ -345,8 +345,11 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
         // A resumed job can carry a previous market's identity, stock and bundle proof.
         const prior=record.procurement,session=dependencies.ordinaryLookups;
         const inputs=JSON.stringify([part.model,part.spec,part.selectedIdentity,part.qty]);
-        const configuredSince=prior?.status==='setup-required'&&catalogConfigured(env);
-        const reuse=prior&&session?.['taobao:'+key]===inputs&&!configuredSince;
+        const configuredSince=prior?.status==='setup-required'&&marketConfigured(env);
+        const browser=typeof env.FORMBENCH_TAOBAO_BUYER_LOOKUP==='function';
+        const transient=new Set(['temporarily-unavailable','login-required','verification-required','browser-unavailable','browser-attention-required','browser-permission-required']);
+        const needsWebRead=browser&&(prior?.scope!=='buyer-web'||transient.has(prior?.status)||transient.has(prior?.detailStatus));
+        const reuse=prior&&session?.['taobao:'+key]===inputs&&!configuredSince&&!needsWebRead;
         const receipt=reuse?prior:await readTaobaoPurchase(part,env,send,signal,dependencies.lookupMarket,dependencies.assessMarket);
         applyTaobaoPurchase(record,receipt,part);
         if(session)session['taobao:'+key]=inputs;
@@ -428,6 +431,7 @@ export function attachPartSources(design,cache){
     const matched=matchesDesign(r.extentMm),measured=matchesDesign(imported?.sizeMm);
     return {...display,kind:r.kind,hardwareReference:{kind:['custom','material','included','provided'].includes(r.kind)?r.kind:r.productUrl?'specified':'candidate',items,note,searchTerms:part.model},
       sourcing:{productIdentity:r.productIdentityCheck?.status||'unverified',productStatus:r.productStatus||r.kind,cadStatus:imported?'imported':r.reconstruction?'reconstructed':r.cadStatus||r.kind,queriedAt:r.queriedAt||'',model:part.model,
+        ...(r.procurement?.status==='matched'&&r.procurement.offer?.url===r.productUrl?{taobaoOffer:{...r.procurement.offer,checkedAt:r.procurement.checkedAt}}:{}),
         ...(r.productIdentityCheck?.documentIdentity?{documentIdentity:r.productIdentityCheck.documentIdentity}:{}),
         ...(r.identityStatus==='matched'&&r.factoryInterfaces?.length?{factoryInterfaces:r.factoryInterfaces.filter(x=>partIdentity(x)===partIdentity(part))}:{})},
       ...(imported?{importedModel:imported}:{}),

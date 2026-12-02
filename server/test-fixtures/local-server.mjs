@@ -7,7 +7,7 @@ import {join} from 'node:path';
 // A normal local server resumes persisted jobs on startup. Give each test its own storage.
 export async function isolatedLocalServer(port,settings={}){
  const dir=await mkdtemp(join(tmpdir(),'formbench-http-test-'));
- const env={PATH:process.env.PATH, ...settings,PORT:String(port),FORMBENCH_LOAD_ENV:'0',
+ const env={PATH:process.env.PATH,FORMBENCH_TAOBAO_BUYER_BROWSER:'0',...settings,PORT:String(port),FORMBENCH_LOAD_ENV:'0',
    FORMBENCH_JOB_DIR:join(dir,'jobs'),FORMBENCH_ASSET_DIR:join(dir,'models'),
    FORMBENCH_DEBUG_DIR:join(dir,'debug'),FORMBENCH_FORGE_OAUTH_DIR:join(dir,'forge-auth')};
  const child=spawn(process.execPath,['server/local.mjs'],{cwd:new URL('../../',import.meta.url),env,stdio:['ignore','pipe','pipe']});

@@ -21,6 +21,32 @@ test('comparison ranks only actual Taobao leads, without running an open web sea
  });
  assert.equal(lookups,1);assert.equal(calls,2);assert.equal(r.skillRevision,guide.skill.revision);assert.equal(r.level,'discovery-only');assert.equal(r.families.length,2);assert.equal(r.approaches.length,2);assert.equal(branchRank(r,['away']),0);assert.equal(branchRank(r,['near']),1);
 });
+test('checkpointed buyer searches retain observed listings and re-read only an interrupted query',async()=>{
+ const guide=await intakeGuide(),terms=['板卡','外设'],visited=[],prompts=[];
+ const urls=terms.map((_,i)=>'https://item.taobao.com/item.htm?id='+String(i+20));
+ let draft,online=false;
+ const buyerLookup=async query=>{
+  visited.push(query);
+  if(query===terms[1]&&!online)return {status:'temporarily-unavailable',attempts:4,candidates:[]};
+  return {status:'candidates',attempts:1,candidates:[{title:query,url:urls[terms.indexOf(query)]}]};
+ };
+ const env={FORMBENCH_TAOBAO_BUYER_LOOKUP:buyerLookup,OPENAI_API_KEY:'fixture',OPENAI_MODEL:'fixture'};
+ const send=async(_,args)=>{
+  const body=JSON.parse(args.body),prompt=JSON.parse(body.input);prompts.push(prompt);
+  const value=prompt.listings?{approaches:[],unconfirmed:[]}:{queries:terms};
+  return Response.json({status:'completed',model:'fixture',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
+ };
+ const onProgress=saved=>{draft=structuredClone(saved)};
+ const before=await compareSupply({plan,requirements:[],guide,onProgress},env,send,new AbortController().signal);
+ assert.deepEqual(visited,terms);assert.deepEqual(draft.queries,terms);assert.deepEqual(Object.keys(draft.hits),[terms[0]]);
+ assert.match(before.unconfirmed.join(' '),/外设/);
+ assert.equal(prompts.at(-1).unavailableSearches[0].attempts,4);
+ online=true;
+ await compareSupply({plan,requirements:[],guide,onProgress,previous:draft},env,send,new AbortController().signal);
+ assert.deepEqual(visited,[...terms,terms[1]]);assert.equal(prompts.length,3);
+ assert.deepEqual(prompts.at(-1).listings.map(row=>row.sourceUrl),urls);
+ assert.deepEqual(prompts.at(-1).unavailableSearches,[]);
+});
 test('switching SKUs is not multiple architectures; incomplete pair and unknown URL cannot enter even shortlist; missing option is retained as unconfirmed',()=>{
  const r=catalogResult({approaches:[one,{...one,parts:[part('Other',0)]},two,{...two,parts:[part('B2',1),part('B2',1)]}],unconfirmed:[]},urls.slice(0,2),[],plan,'v');
  assert.equal(r.approaches.length,2);assert.equal(r.families.length,1);assert.deepEqual(r.families[0].approachIndexes,[0,1]);assert.match(r.unconfirmed.join('/'),/远程接收/);

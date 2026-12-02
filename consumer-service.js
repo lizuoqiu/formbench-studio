@@ -209,6 +209,18 @@ function detail(raw){
   return {url:u.origin+'/item.htm?id='+item+(skuId?'&skuId='+skuId:''),title:text(raw.title,250)||'查看淘宝商品 '+item,...(['user','page'].includes(raw.titleSource)&&text(raw.listingTitle,250)?{listingTitle:text(raw.listingTitle,250),titleSource:raw.titleSource}:{titleSource:'label'}),...(skuId?{skuId}:{}),...(text(raw.sku)?{sku:text(raw.sku,220)}:{}),...(Array.isArray(raw.options)&&raw.options.length&&raw.options.length<=12&&raw.options.every(v=>typeof v==='string'&&v.trim()&&v.length<=150)?{options:raw.options.map(v=>v.trim())}:{})};
 }
 const searchLink=query=>'https://s.taobao.com/search?q='+encodeURIComponent(query);
+export function sourcedTaobaoOffer(part){
+  const sourcing=part?.sourcing,offer=sourcing?.taobaoOffer;
+  if(!offer||sourcing.productIdentity!=='matched'||sourcing.model!==part.model||
+     !['purchase','material'].includes(part.kind)||!id(offer.skuId)||!Array.isArray(offer.options))return null;
+  const result=detail({...offer,sku:offer.options.join(' · '),listingTitle:offer.title,titleSource:'page'});
+  if(!result?.options||new URL(result.url).hostname!=='item.taobao.com'||new URL(offer.url).searchParams.get('skuId')!==result.skuId)return null;
+  const required=part.qty||1,qty=offer.quantity;
+  const enough=qty!=null?Number(qty)>=required:offer.stock==='in-stock'&&required===1;
+  const advertised=text(offer.stockText,80)||(qty!=null?'库存 '+qty:'');
+  const note=[text(offer.priceText,100),advertised,...(required>1&&qty==null?['所需数量待核对']:[])].filter(Boolean).join(' · ');
+  return {...result,selectionNote:note,requiresSelection:!enough||offer.stock==='out-of-stock'};
+}
 export const partSearchTerms=part=>text(part?.hardwareReference?.searchTerms,280);
 // Only the unmodified reference row qualifies for curated evidence. Its shape is not a retailer SKU.
 async function curatedFor(part){

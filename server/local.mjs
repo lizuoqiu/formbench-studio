@@ -13,12 +13,14 @@ import {forgeMcpRequest} from './forge-mcp.mjs';
 import {modelAsset} from './source-files.mjs';
 import {pipeline} from 'node:stream/promises';
 import {shoppingWindow,shoppingWindowReady} from './shopping-window.mjs';
+import {localProcurementEnv} from './taobao-buyer-web.mjs';
 import {maxDesignRequestBytes} from './design-conversation.mjs';
 import {forgePlan,forgePlanEngine} from './forge-plan.mjs';
 import http from 'node:http';import {forge} from './forge.mjs';import {readFile} from 'node:fs/promises';import {extname,resolve,sep} from 'node:path';import {fileURLToPath} from 'node:url';import {design} from './design.mjs';import {accounts,isAccountRoute,sqliteAdapter} from './accounts.mjs';import {buyerSearch,buyerCart} from './buyer-browser.mjs';import {capabilities,buyerAction} from './runtime.mjs';import {createRequire} from 'node:module';import {mkdirSync} from 'node:fs';import {homedir} from 'node:os';import {handleCart} from './cart.mjs';
 if(process.env.FORMBENCH_LOAD_ENV!=='0')try { process.loadEnvFile?.(fileURLToPath(new URL('../.env.local',import.meta.url))) } catch(e) { if(e.code!=='ENOENT')throw e }
 process.env.FORMBENCH_INTAKE_SECRET ||= localIntakeSecret();
-const currentModelEnv=runCatalogLoader(process.env);
+const localEnv=localProcurementEnv(process.env);
+const currentModelEnv=runCatalogLoader(localEnv);
 const intakeDir=process.env.FORMBENCH_INTAKE_DIR||(process.env.FORMBENCH_JOB_DIR?
  resolve(process.env.FORMBENCH_JOB_DIR,'.intake-progress'):resolve(homedir(),'.formbench','intake-progress'));
 const intakeStore=createLocalIntakeStore(resolve(intakeDir));
@@ -35,7 +37,7 @@ const handler=job?designJobs:asset?modelAsset:account?(r,e)=>accounts(r,e,getDb(
 if(!account&&!job&&!asset&&(req.method!==(caps?'GET':'POST'))){res.writeHead(405).end();return}if(req.method==='POST'&&!account&&req.headers['content-type']?.split(';')[0]!=='application/json'){res.writeHead(415).end();return}
 const byteLimit=pathname==='/api/design'||pathname==='/api/intake-cancel'||job?maxDesignRequestBytes:account||pathname==='/api/shopping-window'?512000:512000;
 let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>byteLimit){res.writeHead(413).end();return}chunks.push(chunk)}const headers=new Headers();for(const [k,v] of Object.entries(req.headers))if(typeof v==='string')headers.set(k,v);
-const cancel=new AbortController();res.once('close',()=>{if(!res.writableEnded)cancel.abort()});const out=await handler(new Request(origin+req.url,{method:req.method,headers,signal:cancel.signal,...(!['GET','HEAD'].includes(req.method)?{body:Buffer.concat(chunks)}:{})}),caps||job||pathname==='/api/design'?await currentModelEnv():process.env);const responseHeaders=Object.fromEntries(out.headers);if(out.headers.has('set-cookie'))responseHeaders['set-cookie']=out.headers.getSetCookie();if(out.headers.get('content-type')?.startsWith('application/x-ndjson')){
+const cancel=new AbortController();res.once('close',()=>{if(!res.writableEnded)cancel.abort()});const out=await handler(new Request(origin+req.url,{method:req.method,headers,signal:cancel.signal,...(!['GET','HEAD'].includes(req.method)?{body:Buffer.concat(chunks)}:{})}),caps||job||pathname==='/api/design'?await currentModelEnv():localEnv);const responseHeaders=Object.fromEntries(out.headers);if(out.headers.has('set-cookie'))responseHeaders['set-cookie']=out.headers.getSetCookie();if(out.headers.get('content-type')?.startsWith('application/x-ndjson')){
  res.writeHead(out.status,responseHeaders);res.flushHeaders();
  try{await pipeline(Readable.fromWeb(out.body),res)}catch(error){if(!res.destroyed)res.destroy(error)}return
 }

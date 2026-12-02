@@ -1,0 +1,18 @@
+// Chrome's scripting dictionary manages only the tab created for this lookup.
+function run(args) {
+  const chrome = Application('com.google.Chrome');
+  const [action, windowId, tabId, url] = args;
+  if (action === 'open') {
+    const window = chrome.Window().make();
+    const tab = window.activeTab();
+    return JSON.stringify({windowId: String(window.id()), tabId: String(tab.id())});
+  }
+  const workWindow = chrome.windows.byId(windowId);
+  if (!workWindow.exists()) return JSON.stringify({closed: true});
+  const tab = workWindow.tabs.byId(tabId);
+  if (action === 'close') { if (tab.exists()) tab.close(); return; }
+  if (!tab.exists()) return JSON.stringify({closed: true});
+  if (action === 'navigate') { tab.url = url; return; }
+  if (action === 'reload') { tab.reload(); return; }
+  if (action === 'location') return JSON.stringify({url: tab.url(), title: tab.title()});
+}

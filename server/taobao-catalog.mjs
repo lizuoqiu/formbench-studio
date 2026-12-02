@@ -9,7 +9,15 @@ const clean=v=>typeof v==='string'?v.trim():'';
 const numberId=v=>(typeof v==='string'||Number.isSafeInteger(v))&&/^\d{1,25}$/.test(String(v))?String(v):'';
 const marketId=v=>(typeof v==='string'||Number.isSafeInteger(v))&&/^[A-Za-z0-9._-]{1,200}$/.test(String(v))?String(v):'';
 export const catalogConfigured=env=>Boolean(clean(env?.TAOBAO_APP_KEY)&&clean(env?.TAOBAO_APP_SECRET)&&numberId(env?.TAOBAO_ADZONE_ID));
+export const marketConfigured=env=>typeof env?.FORMBENCH_TAOBAO_BUYER_LOOKUP==='function'||catalogConfigured(env);
 export const catalogMessages={
+ 'buyer-empty':'淘宝网页明确显示没有相关商品。可以换一个硬件关键词。',
+ 'login-required':'请在打开的 Chrome 窗口登录淘宝，然后重试。',
+ 'verification-required':'淘宝要求本人在 Chrome 中完成验证，完成后可以重试。',
+ 'browser-permission-required':'本机工作台还无法读取 Chrome 的商品页面，请检查 macOS 的辅助功能和自动化权限。',
+ 'browser-unavailable':'未能打开本机 Chrome 采购窗口，可以重试。',
+ 'browser-attention-required':'Chrome 有一个提示窗口正在等待处理。处理后可接着查淘宝。',
+ 'unavailable-item':'淘宝页面显示商品已下架或不存在。',
  'setup-required':'淘宝商品接口尚未配置。可以先在淘宝按型号搜索。',
  'permission-required':'当前应用没有取得这项淘宝接口权限。可以在淘宝查看商品。',
  'configuration-error':'淘宝未接受当前应用凭据或推广位。请核对服务端配置。',
@@ -77,7 +85,8 @@ function stockVariant(row){
  const qty=numberId(row.quantity);
  return {skuId,options,...(qty?{quantity:qty}:{}),stock:!qty?'unknown':Number(qty)>0?'in-stock':'out-of-stock'};
 }
-export async function searchTaobao(query,env={},signal,{details=true,send=fetch}={}){
+export async function searchTaobao(query,env={},signal,{details=true,send=fetch,orderCode=''}={}){
+ if(typeof env.FORMBENCH_TAOBAO_BUYER_LOOKUP==='function')return env.FORMBENCH_TAOBAO_BUYER_LOOKUP(query,env,signal,{details,orderCode});
  const result=(status,extra={})=>({channel:'taobao',scope:'affiliate-catalog',status,reason:catalogMessages[status],searchUrl:searchUrl(query),candidates:[],...extra});
  if(!catalogConfigured(env))return result('setup-required');
  const search=await topRead(searchMethod,{q:query,adzone_id:env.TAOBAO_ADZONE_ID,page_size:'20',page_no:'1'},env,signal,send);

@@ -72,8 +72,12 @@ export async function reviewPackages(selection,cache,env,send,signal,{fetchSourc
    const receipt=cache[partIdentity(inventory[i])]?.procurement;
    if(receipt){
     const offer=receipt.offer,qty=offer?.quantity;
-    const status=qty==null?'unknown':BigInt(qty)>=BigInt(inventory[i].qty||1)?'in-stock':'out-of-stock';
-    stock.push({partIndex:i,status,evidence:qty==null?[]:[{url:offer.url,quote:'SKU '+offer.skuId+' · 库存 '+qty,checkedAt:receipt.checkedAt}]});
+    const required=inventory[i].qty||1;
+    const onPage=receipt.scope==='buyer-web'&&offer?.stockText;
+    const status=qty!=null?(BigInt(qty)>=BigInt(required)?'in-stock':'out-of-stock'):
+      onPage&&(offer.stock==='out-of-stock'||offer.stock==='in-stock'&&required===1)?offer.stock:'unknown';
+    const quote=qty!=null?'库存 '+qty:onPage?offer.stockText:'';
+    stock.push({partIndex:i,status,evidence:quote?[{url:offer.url,quote:'SKU '+offer.skuId+' · '+quote,checkedAt:receipt.checkedAt}]:[]});
    }else stock.push({partIndex:i,status:statusEvidence.length?r.availability:'unknown',evidence:statusEvidence});
    for(const c of r.covers){
     const other=inventory[c.otherPartIndex],evidence=cite(c.refs);

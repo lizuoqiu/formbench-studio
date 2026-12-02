@@ -9,7 +9,7 @@ const schema={type:'object',additionalProperties:false,required:['row','reason']
 // engineering reference, but cannot supply a SKU, package or availability here.
 export async function readTaobaoPurchase(part,env,send,signal,lookup=searchTaobao,assess){
  const query=[part.selectedIdentity?.manufacturer,part.selectedIdentity?.orderCode].filter(Boolean).join(' ');
- const result=await lookup(query&&part.selectedIdentity?.orderCode?query:part.model,env,signal);
+ const result=await lookup(query&&part.selectedIdentity?.orderCode?query:part.model,env,signal,{details:true,orderCode:part.selectedIdentity?.orderCode});
  const rows=[];
  for(const candidate of result.candidates){
   const url=taobaoDetailUrl(candidate.url);
@@ -21,12 +21,12 @@ export async function readTaobaoPurchase(part,env,send,signal,lookup=searchTaoba
   }
  }
  const receipt={channel:'taobao',scope:result.scope,status:result.status,reason:result.reason,searchUrl:result.searchUrl,
-  detailStatus:result.detailStatus,checkedAt:new Date().toISOString(),candidateCount:result.candidates.length,
+  detailStatus:result.detailStatus,attempts:result.attempts,detailReads:result.detailReads,detailAttempts:result.detailAttempts,checkedAt:new Date().toISOString(),candidateCount:result.candidates.length,
   listings:result.candidates.slice(0,6).map(({title,url,offerUrl})=>({title,url,offerUrl}))};
  const code=part.selectedIdentity?.orderCode;
  const options=rows.map((r,i)=>({...r,i})).filter(r=>!code||containsOrderCode(r.options.join(' '),code)||containsOrderCode(r.title,code));
  if(!options.length){
-  if(['permission-required','configuration-error','temporarily-unavailable'].includes(receipt.detailStatus))receipt.reason='已找到候选商品。'+catalogMessages[receipt.detailStatus];
+  if(catalogMessages[receipt.detailStatus])receipt.reason='已找到候选商品。'+catalogMessages[receipt.detailStatus];
   else if(result.candidates.length)receipt.reason='已找到候选商品，具体订货规格尚未核实。';
   return receipt;
  }

@@ -1,6 +1,6 @@
 import {userProgress} from './consumer-progress.js';
 import {mountQuestions} from './consumer-intake.js';
-import {citationUrl,discussDesign,cancelIntake,activeIntakeOwner,generateDesign,loadCompletedDesignJob,findProducts,partSearchTerms,pickProduct,makeCart,serviceCapabilities,sampleDesign} from './consumer-service.js';
+import {citationUrl,discussDesign,cancelIntake,activeIntakeOwner,generateDesign,loadCompletedDesignJob,findProducts,sourcedTaobaoOffer,partSearchTerms,pickProduct,makeCart,serviceCapabilities,sampleDesign} from './consumer-service.js';
 import {rememberSessionId,currentSessionId,savedIntake,beginIntakeTurn,updateIntakeTurn,forgetIntake} from './consumer-intake-session.js';
 import {backendNames,runSelection,selectionChoices,resolveRunSelection} from './consumer-run-selection.js';
 import {pendingDesignJob,forgetPendingDesignJob} from './consumer-jobs.js';
@@ -874,7 +874,7 @@ async function showProject(d,isSample,record={},newImages=null){if(!d||!Array.is
   if(sharedProject)history.replaceState(history.state,'',shareLink(sharedProject.entry.slug,sharedProject.selected.version));
   else if(record.exampleRoute)syncExampleUrl(record.exampleRoute.example,record.exampleRoute.version);
   else syncExampleUrl();
-  progress();sample=isSample||d.generation?.provider==='sample';projectId=record.id||crypto.randomUUID();projectPrompt=typeof record.prompt==='string'?record.prompt:'';rows=design.parts.map((p,i)=>{const prev=record.selected?.[i],c=prev?.candidate&&productUrl(prev.candidate.url)?prev.candidate:null;return {candidates:c?[c]:[],choice:c?0:-1,manual:c,searchUrl:defaultSearch(p),searching:!c&&!sharedProject&&!['custom','provided','included'].includes(p.kind),serial:0,holdKey:prev?.holdKey||'',holdStatus:prev?.holdStatus||'',included:!['custom','provided','included'].includes(p.kind)&&(prev?.included??true)}});entry.hidden=true;project.hidden=false;$('#back').hidden=false;project.innerHTML=projectWorkspace();
+  progress();sample=isSample||d.generation?.provider==='sample';projectId=record.id||crypto.randomUUID();projectPrompt=typeof record.prompt==='string'?record.prompt:'';rows=design.parts.map((p,i)=>{const prev=record.selected?.[i],c=prev?.candidate&&productUrl(prev.candidate.url)?prev.candidate:prev?null:sourcedTaobaoOffer(p);return {candidates:c?[c]:[],choice:c?0:-1,manual:c,searchUrl:defaultSearch(p),searching:!c&&!sharedProject&&!['custom','provided','included'].includes(p.kind),serial:0,holdKey:prev?.holdKey||'',holdStatus:prev?.holdStatus||'',included:!['custom','provided','included'].includes(p.kind)&&(prev?.included??true)}});entry.hidden=true;project.hidden=false;$('#back').hidden=false;project.innerHTML=projectWorkspace();
   // Capture this version now, but only list it as saved after its private images commit.
   const photoId=projectId;
   const attachmentsReady=!sample&&newImages?.length?versionImages(photoId,newImages).then(()=>true,()=>false):null;
@@ -907,7 +907,7 @@ function procurementReference(ref){
   if(!rows.length)return '';
   return `<div class="hardware-reference" data-hardware-reference="${ref.kind}"><span class="hardware-kind">${hardwareKindLabel[ref.kind]}</span><ul>${rows.join('')}</ul>${ref.note?`<p>${esc(ref.note)}</p>`:''}</div>`;
 }
-const sharedCatalogNotice=r=>['setup-required','configuration-error','permission-required'].includes(r.marketStatus);
+const sharedCatalogNotice=r=>['setup-required','configuration-error','permission-required','login-required','verification-required','browser-attention-required','browser-permission-required'].includes(r.marketStatus);
 function card(i){const p=design.parts[i],r=rows[i],c=selected(r),dims=measure(p);const reference=procurementReference(p.hardwareReference);const status=p.kind==='provided'?'用户自备':p.kind==='included'?'随主件附带':c&&r.holdKey===skuKey(c)?(r.holdStatus==='added'?'已确认加购':'请核对购物车'):r.searching?'查找中':(!c?r.candidates.length?'待选商品':'待选商品':c.skuId&&!c.requiresSelection&&(c.sku||c.options?.length)?'已选规格':'待核对规格');const designMeasures=`<p class="measure">${dims?`${dims.map(esc).join(' × ')} mm · ${sourceText(p.dimensionSource)}`:'暂无尺寸'}${p.dimensionNote?' · '+esc(p.dimensionNote):''}</p>`;
 if(p.kind==='custom')return `<article class="part" data-i="${i}"><div class="part-top"><h3>${esc(p.name)}</h3><span class="qty">× ${esc(p.qty||1)}</span></div><p class="spec">${esc(modelText(p))}</p><details class="hardware-specifications"><summary>加工规格</summary>${designMeasures}<p>${esc(p.spec||'按设计文件询价')}</p></details><p class="pick-note">委托加工 · 从模型的文件列表下载加工包，交给供应商询价。</p></article>`;
 const originalSpec=reference?`<p class="spec">${esc(modelText(p))}</p>`:'';
