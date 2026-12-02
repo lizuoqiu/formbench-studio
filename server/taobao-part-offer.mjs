@@ -8,8 +8,17 @@ const schema={type:'object',additionalProperties:false,required:['row','reason']
 // Only current catalog records participate. A prior seller page may still be an
 // engineering reference, but cannot supply a SKU, package or availability here.
 export async function readTaobaoPurchase(part,env,send,signal,lookup=searchTaobao,assess){
- const query=[part.selectedIdentity?.manufacturer,part.selectedIdentity?.orderCode].filter(Boolean).join(' ');
- const result=await lookup(query&&part.selectedIdentity?.orderCode?query:part.model,env,signal,{details:true,orderCode:part.selectedIdentity?.orderCode});
+ const orderCode=part.selectedIdentity?.orderCode;
+ const query=orderCode?[part.selectedIdentity?.manufacturer,orderCode].filter(Boolean).join(' '):part.model;
+ if(part.marketLinks?.length&&typeof env.FORMBENCH_TAOBAO_BUYER_LOOKUP==='function'){
+  const checked=await lookup(query,env,signal,{details:true,orderCode,detailLinks:part.marketLinks});
+  const receipt=await assessOffer(part,checked,env,send,signal,assess);
+  if(receipt.offer||['login-required','verification-required','browser-attention-required','browser-permission-required'].includes(receipt.detailStatus||receipt.status))return receipt;
+ }
+ const result=await lookup(query,env,signal,{details:true,orderCode});
+ return assessOffer(part,result,env,send,signal,assess);
+}
+async function assessOffer(part,result,env,send,signal,assess){
  const rows=[];
  for(const candidate of result.candidates){
   const url=taobaoDetailUrl(candidate.url);

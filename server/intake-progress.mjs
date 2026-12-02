@@ -1,6 +1,7 @@
 // One server-owned checkpoint per exact discussion turn. The browser carries the
 // opaque project identifier and the usual signed transcript, never research state.
 import {readDesignPayload} from './design-conversation.mjs';
+import {routeAssessmentVersion} from './intake-route-assessment.mjs';
 import {poolOwner} from './openai-keys.mjs';
 
 const checkpoint=Symbol('server intake checkpoint');
@@ -73,7 +74,12 @@ function response(snapshot){return new Response(snapshot.text,{status:snapshot.s
 async function complete(request,env,store,key,controller,run){
  const found=await store.read(key);
  controller.signal.throwIfAborted();
- if(found?.result)return found.result;
+ if(found?.result){
+  const review=found.progress?.review;
+  const recheck=review?.rejected?.length&&review.assessmentVersion!==routeAssessmentVersion&&
+    JSON.parse(found.result.text).decision==='unresolved';
+  if(!recheck)return found.result;
+ }
  const scoped={...env,[poolOwner]:env[poolOwner]||env,[checkpoint]:{store,key,signal:controller.signal}};
  // A TCP disconnect detaches the caller; explicit cancellation still reaches
  // the provider. Its normal stage and total timeouts remain in force.

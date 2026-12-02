@@ -94,6 +94,11 @@ test('the device boundary distinguishes an onboard bus, wall power and both wire
  }
  const valid=['internal-data-supported','device-terminal-wireless','power','other-external-wireless'];
  assert.equal(evaluate(valid).status,'supported');
+ const physical={id:'contact-force',from:'Door pressing on a sensor',to:'Sensing surface'};
+ paths.push(physical);
+ assert.equal(evaluate([...valid,'physical-interaction']).status,'supported');
+ assert.equal(evaluate([valid[0],'external-wired',...valid.slice(2),'physical-interaction']).status,'unsupported');
+ paths.pop();
  for(const kinds of [['internal-data-unverified',...valid.slice(1)],[valid[0],'external-wired',...valid.slice(2)],
   [valid[0],'external-unknown',...valid.slice(2)]])
   assert.equal(evaluate(kinds).status,'unsupported');

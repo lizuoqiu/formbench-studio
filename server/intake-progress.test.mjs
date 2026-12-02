@@ -4,6 +4,7 @@ import {mkdtemp,readdir,readFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createLocalIntakeStore} from './intake-progress-local.mjs';
+import {routeAssessmentVersion} from './intake-route-assessment.mjs';
 import {intakeOwner,cancelIntakeRequest,runIntakeRequest,loadIntakeClarification,saveIntakeClarification,loadIntakeProgress,saveIntakeProgress} from './intake-progress.mjs';
 
 const prompt='做一个电子旋钮';
@@ -16,6 +17,21 @@ async function fixture(t){
  const start=(subject='owner')=>({FORMBENCH_INTAKE_ACCESS:subject,FORMBENCH_INTAKE_STORE:createLocalIntakeStore(dir)});
  return {dir,start};
 }
+test('a newer route assessment reopens an old rejection, preserving verified units and then caching the new decision',async t=>{
+ const {start}=await fixture(t),input=body(),requirements=[{id:'rotation'}];
+ const receipts={sensor:{status:'verified',model:'A7'}};
+ await runIntakeRequest(req(input),start(),async(_r,env)=>{
+  await saveIntakeProgress({},requirements,{units:receipts,review:{assessmentVersion:routeAssessmentVersion-1,rejected:[{stage:'target-fit'}]}},env);
+  return Response.json({decision:'unresolved'});
+ });
+ const resumed=await runIntakeRequest(req(input),start(),async(_r,env)=>{
+  assert.deepEqual((await loadIntakeProgress({},requirements,env)).units,receipts);
+  await saveIntakeProgress({},requirements,{review:{assessmentVersion:routeAssessmentVersion,rejected:[]}},env);
+  return Response.json({decision:'ready'});
+ });
+ assert.equal((await resumed.json()).decision,'ready');
+ assert.equal((await (await runIntakeRequest(req(input),start(),()=>assert.fail())).json()).decision,'ready');
+});
 test('fresh instance resumes only unfinished work, reuses final reply, and stores private files',async t=>{
  const {dir,start}=await fixture(t),input=body(),stages=[];
  const requirements=[{id:'rotation'}],ctx={prompt};

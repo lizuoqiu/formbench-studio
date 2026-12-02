@@ -1,6 +1,7 @@
 import {hardwareScopeInstructions,selectedConnectionDelivery} from './device-connection.mjs';
 import {requirementUserEvidence} from './design-requirements.mjs';
 import {prepareBomHandoff,reintroducedPurchaseIssues} from './bom-handoff.mjs';
+import {marketGaps,findMarketAlternatives} from './bom-market-repair.mjs';
 import {signIntake,signRevisionIntake} from './intake-record.mjs';
 import {validateCadPlan,cadPlanSchema} from './cad-plan.mjs';
 import {MAX_DESIGN_PARTS} from '../cad-plan.js';
@@ -199,7 +200,11 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
   }
   // Only the verified specification enters the engineering workflow. Its transport receipt stays on the request.
   const approvedIntake=ctx.intake;
-  if(ctx.intake)ctx.intake=engineeringIntake(ctx.intake);
+  if(ctx.intake){
+   const market=ctx.intake.componentResearch?.supplyComparison;
+   if(market?.channel==='taobao')ctx.taobaoShortlist=market.approaches;
+   ctx.intake=engineeringIntake(ctx.intake);
+  }
   const [guide,reviewSkill]=await Promise.all([modelingGuide(env),functionalReviewGuide(env)]);
   const state=workflow?.state;
   const progress=async event=>{if(workflow)await workflow.progress(event);};
@@ -209,23 +214,39 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
   const selectionDependencies=workflow?{documentLeads:state.selectionDocumentLeads??={},
    onDocumentProgress:()=>progress({stage:'planning',message:'已保存替代资料，正在核对所选型号'})}:undefined;
   async function checkedSelection(target,attempt){
-   if(!ctx.intake||target.bomHandoff)return;
-   for(let pass=0;pass<2;pass++){
+   if(!ctx.intake||target.bomHandoff?.procurementReadiness==='sources-in-stock')return;
+   delete target.bomHandoff;
+   const marketRevisions=target.bomMarketRevisions??=[];
+   for(;;){
     const checkpoint=target.bomHandoffCheckpoint??={};
     const prepared=await prepareBomHandoff(target.selection,target.sources,env,send,signal,{
      checkpoint,onCheckpoint:step=>progress({stage:'sourcing',message:{architecture:'部件与清单已经对应',packages:'已核对套件与单买配件',transfers:'已核对本版硬件的数据通路'}[step]})});
     if(!prepared.report)return;
-    if(!prepared.report.issues.length){
+    let marketAlternatives=[];
+    let marketKey;
+    if(prepared.report.procurementReadiness==='needs-confirmation'&&marketRevisions.length<2){
+     const gaps=marketGaps(prepared.selection,target.sources,prepared.report);
+     marketKey=JSON.stringify(gaps.map(p=>[p.model,p.qty]).sort());
+     if(gaps.length&&!marketRevisions.includes(marketKey)){
+      const previous=target.bomMarketSearch??={};
+      marketAlternatives=await findMarketAlternatives(gaps,env,send,signal,{previous,save:()=>progress({stage:'sourcing',message:'正在查可替换的在售规格'})});
+     }
+    }
+    if(!prepared.report.issues.length&&!marketAlternatives.length){
      target.selection=prepared.selection;target.bomHandoff=prepared.report;delete target.bomHandoffCheckpoint;
-     await progress({stage:'sourcing',message:'零件清单已就绪，正在准备结构模型'});return;
+     const message=prepared.report.procurementReadiness==='sources-in-stock'?'零件和在售规格已核实，正在准备结构模型':'硬件资料已就绪，部分采购规格仍待核实';
+     await progress({stage:'sourcing',message});return;
     }
     target.bomHandoffDiagnostic=prepared.report;
     await progress({stage:'sourcing',message:'已记录清单中需要修正的项目'});
-    if(target.bomHandoffRetried)throw Object.assign(new ModelStageError('清单交接仍待修正。'+prepared.report.issues.join(' ')),{actionRequired:'independent-hardware'});
-    const replacement=await selectParts({...ctx,reselection:{issues:prepared.report.issues,
+    if(prepared.report.issues.length&&target.bomHandoffRetried)throw Object.assign(new ModelStageError('清单交接仍待修正。'+prepared.report.issues.join(' ')),{actionRequired:'independent-hardware'});
+    const replacement=await selectParts({...ctx,reselection:{issues:[...prepared.report.issues,...marketAlternatives.map(p=>p.model+'：'+p.reason)],marketAlternatives,
      previousParts:target.selection.parts.map(({model,kind,purpose})=>({model,kind,purpose})),
      task:'针对这些证据、连线或配套缺口增量修正，优先保留已核对型号。'}},env,send,signal,selectionDependencies);
-    target.selection=replacement;target.bomHandoffRetried=true;delete target.bomHandoffCheckpoint;
+    target.selection=replacement;
+    if(prepared.report.issues.length)target.bomHandoffRetried=true;
+    if(marketAlternatives.length)marketRevisions.push(marketKey);
+    delete target.bomHandoffCheckpoint;
     await progress({stage:'sourcing',message:'正在核对修订涉及的商品与资料'});
     await sourceParts(replacement.parts,target.sources,env,send,signal,progress,undefined,sourcingPass(target,attempt));
    }
@@ -302,7 +323,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
      await progress({stage:'repair-planning',attempt,message:'正在重新选择能接入的硬件'});
      const reselection={...repair.reselectModules,previousParts:state.selection.parts.map(({model,kind,purpose})=>({model,kind,purpose}))};
      state.selection=await selectParts({...ctx,reselection},env,send,signal,selectionDependencies);
-     delete state.bomHandoff;delete state.bomHandoffCheckpoint;delete state.bomHandoffRetried;
+     delete state.bomHandoff;delete state.bomHandoffCheckpoint;delete state.bomHandoffRetried;delete state.bomMarketRevisions;
      repair.modulesReselected=true;
      await progress({stage:'repair-planning',attempt,message:'替换方案已核对，正在准备零件'});
     }

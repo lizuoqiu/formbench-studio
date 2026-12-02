@@ -38,6 +38,22 @@ test('absent URLs, invented passage IDs, and citations to the wrong supplied doc
  }
 });
 
+test('at intake, an independently cited model heading and its physical output can stand on their own before a package is chosen',async()=>{
+ const board='Acme Env-21',page='<main><h1>Bus output for Acme Env-21</h1><p>The serial port transmits a sample to a host.</p><p>See other products.</p></main>';
+ const part={model:board,sourceUrl:manual,projectWork:'Receive samples from this model.',evidenceScope:'model-interface'};
+ let heading=true;
+ const read=createHardwareDocumentReader({},null,signal,{fetchSource:async url=>({url,bytes:Buffer.from(page)}),assess:input=>({
+  decision:'supported',manufacturer:'Acme',reason:'The guide identifies the board and documents its sample output.',
+  orderingAnchor:null,technicalAnchor:find(input.documents,'serial port transmits'),
+  identityRefs:[find(input.documents,heading?board:'See other products')],interfaceRefs:[find(input.documents,'serial port transmits')]
+ })});
+ const result=await read(part,[manual]);assert.equal(result.status,'verified');assert.equal(result.reading.scope,'model-interface');
+ assert.match(result.interfaceQuote,/serial port transmits/);
+ assert.equal((await read({...part,orderIdentity:{orderCode:'ENV-21-A'}},[manual])).reason,'document-review-invalid');
+ heading=false;
+ assert.equal((await read({...part,model:'Acme Env-22'},[manual])).reason,'document-review-invalid');
+});
+
 test('live review anchors each primary reference in its own document and can use both documents for physical evidence',async()=>{
  const send=async(_url,opts)=>{
   const body=JSON.parse(opts.body),input=JSON.parse(body.input),fields=body.text.format.schema.properties;

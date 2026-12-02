@@ -3,6 +3,7 @@ import {hardwareDocumentGuide} from './modeling-guide.mjs';
 import {documentPassages} from './document-reading-passages.mjs';
 import {track} from './run-events.mjs';
 import {readTechnicalDocument,technicalPageLimit} from './technical-document.mjs';
+import {modelMention} from './model-spelling.mjs';
 
 const string={type:'string'};
 function readingSchema(documents,orderingIndex){
@@ -32,6 +33,7 @@ export function createHardwareDocumentReader(env,send,signal,{fetchSource,assess
   if(!urls.every(a=>a&&observed.has(a)))return no('url-not-observed');
   const claim={model:clean(part.model),manufacturer:clean(part.manufacturer)||undefined,orderIdentity:part.orderIdentity||undefined,projectWork:clean(part.projectWork),
    requiredInterface:clean(part.requiredInterface),interfaceDescription:clean(part.interfaceDescription),interfaceQuote:clean(part.interfaceQuote),
+   ...(part.evidenceScope==='model-interface'&&!part.orderIdentity?{evidenceScope:'model-interface'}:{}),
    ...(clean(part.componentDuty)?{componentDuty:clean(part.componentDuty)}:{}),
    ...(part.factGoal?{factGoal:part.factGoal}:{})};
   if(!claim.model||!(claim.projectWork||claim.interfaceDescription||claim.interfaceQuote))return no('claim-missing');
@@ -60,9 +62,10 @@ export function createHardwareDocumentReader(env,send,signal,{fetchSource,assess
    return {choice,text:p.text,...(p.page?{page:p.page}:{})};
   })}));
   const orderingIndex=urls.indexOf(ordering);
+  const modelOnly=claim.evidenceScope==='model-interface'&&ordering===technical;
   const input={claim,technicalDocument:docs[0].document,orderingDocument:docs[orderingIndex].document,documents};
   const result=assess?{value:await assess(input,guide)}:await structuredCall(send,env,signal,{
-   instructions:guide.text+' orderingAnchor 取订货页中最直接的型号依据，technicalAnchor 取技术页中最直接的接口依据。缺证可填 null。identityRefs 与 interfaceRefs 可从任一所给资料补充必要的表头、参数或第二种物理能力。两页各证实一部分时合并判断。'+
+   instructions:guide.text+(modelOnly?' 当前是方案初查。orderingDocument 即原厂技术手册，orderingAnchor 选手册中明确适用该型号的标题或型号行。核实所需物理接口，销售包装在采购时核对。':' orderingAnchor 取订货页中最直接的型号依据。')+' technicalAnchor 取技术页中最直接的接口依据。缺证可填 null。identityRefs 与 interfaceRefs 可从任一所给资料补充必要的表头、参数或第二种物理能力。两页各证实一部分时合并判断。'+
     (claim.componentDuty?' componentDuty 是本轮受审的实物职责。即使 requiredInterface 串写多跳，须核对本件亲自参与的每一跳、实际载荷与方向。由其他两台设备互传、终端软件或现场实测负责的部分，在 reason 中写清另由谁验收。只对本件出具结论；不能因为下游两台设备未被这份手册证明而否定本件，也不能用它们的能力替代本件缺少的接口。':''),
    input:JSON.stringify(input),text:format('hardware_document_reading',readingSchema(documents,orderingIndex)),max_output_tokens:1100
   },'独立阅读部件原厂资料',{timeoutMs:8*60*1000,retryTruncation:false});
@@ -76,9 +79,14 @@ export function createHardwareDocumentReader(env,send,signal,{fetchSource,assess
    if(!lead||lead.sourceUrl!==source)return null;
    return [...new Set([lead,...rows])];
   }
-  const id=evidenceRows(v.identityRefs,v.orderingAnchor,ordering),iface=evidenceRows(v.interfaceRefs,v.technicalAnchor,technical);
+  let id=evidenceRows(v.identityRefs,v.orderingAnchor,ordering);
+  if(modelOnly&&v.decision==='supported'&&v.orderingAnchor===null){
+   const cited=resolve(v.identityRefs);
+   if(cited?.some(row=>row.sourceUrl===technical&&modelMention(row.text,claim.model)))id=cited;
+  }
+  const iface=evidenceRows(v.interfaceRefs,v.technicalAnchor,technical);
   const evidence={skill:guide.skill,decision:v.decision,reason:clean(v.reason).slice(0,1200),
-   identity:id||[],physicalInterface:iface||[],documents:docs.map(({document,observedUrl:url,sha256,partial,totalPassages})=>({document,url,sha256,partial,totalPassages})),
+   ...(claim.evidenceScope?{scope:claim.evidenceScope}:{}),identity:id||[],physicalInterface:iface||[],documents:docs.map(({document,observedUrl:url,sha256,partial,totalPassages})=>({document,url,sha256,partial,totalPassages})),
    ...(!assess?{reviewer:responseProvenance(result)}:{})};
   let receipt;
   if(!id||!iface||!evidence.reason||!['conflict','insufficient','supported'].includes(v.decision)||

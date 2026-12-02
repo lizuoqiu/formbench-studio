@@ -9,7 +9,7 @@ const gated=new Set([...manual,'browser-unavailable','browser-permission-require
 export function createBuyerLookup({open=openBuyerWindow,read=readBuyerPage}={}){
  let queue=Promise.resolve();
  let waitingWindow;
- async function lookup(query,env,signal,{details=true,orderCode=''}={}){
+ async function lookup(query,env,signal,{details=true,orderCode='',detailLinks}={}){
   const url=searchUrl(query);
   const result=(status,fields={})=>({channel:'taobao',scope:'buyer-web',status,reason:catalogMessages[status],searchUrl:url,candidates:[],...fields});
   let window;
@@ -23,7 +23,10 @@ export function createBuyerLookup({open=openBuyerWindow,read=readBuyerPage}={}){
    waitingWindow=undefined;
    window||=await open(signal);
    const fetchPage=(target,stage)=>read(window,target,signal,{notify:row=>track(env,'taobao.page',{stage,...row})});
-   const first=await fetchPage(url,'search');
+   const saved=[...new Set((detailLinks||[]).map(taobaoDetailUrl).filter(Boolean))].slice(0,4);
+   const first=saved.length?{status:'candidates',attempts:0,candidates:saved.map(url=>({
+    url,title:'',itemId:new URL(url).searchParams.get('id'),variants:[],variantStatus:'unchecked'
+   }))}:await fetchPage(url,'search');
    if(first.status!=='candidates'){
     if(manual.has(first.status))waitingWindow={window,url};
     return result(first.status,{attempts:first.attempts});

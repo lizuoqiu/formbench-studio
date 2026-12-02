@@ -1,7 +1,7 @@
 // Work out which physical interfaces actually need investigation before naming models or consulting vendors.
 import {distinctResearchStrategies,implementationBasisSchema,implementationComparisonInstructions,strategyPlanningInstructions} from './intake-implementation-basis.mjs';
 import {format,structuredCall,ModelStageError} from './design-review.mjs';
-import {record,discussionLimits,observeIntakeReplay} from './intake-research.mjs';
+import {record,discussionBudget,observeIntakeReplay} from './intake-research.mjs';
 import {hardwareScopeInstructions,prototypeEnvironment} from './device-connection.mjs';
 import {baselineIssues,validateIntakePlan} from './intake-baseline-validation.mjs';
 import {repairBaselineFields} from './intake-baseline-repair.mjs';
@@ -57,7 +57,7 @@ export async function planIntakeBaseline({requirements,outcome,revision,selectio
     const initialBudget=firstBudget(requirements,env);
     const call=(max_output_tokens,data)=>structuredCall(send,env,signal,{instructions,input:JSON.stringify(data),max_output_tokens,
       text:format('hardware_intake_baseline_plan',intakePlanSchema(requirements))},'比较最简硬件方案',
-      {timeoutMs:discussionLimits.interview,retryTruncation:false,captureIncompleteText:true});
+      {timeoutMs:discussionBudget(env).baseline,retryTruncation:false,captureIncompleteText:true});
     let result;
     try{result=await call(initialBudget,input);}
     catch(error){

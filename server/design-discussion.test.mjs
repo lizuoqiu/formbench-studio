@@ -337,16 +337,16 @@ fs.writeFileSync(argument('--output-last-message'),JSON.stringify(reply));
 console.log(JSON.stringify({type:'thread.started',thread_id:'offline-timer-fixture'}));
 if(searching)console.log(JSON.stringify({type:'item.completed',item:{type:'web_search',action:{type:'open_page',url:${JSON.stringify(route.implementation.sourceUrl)}}}}));
 console.log(JSON.stringify({type:'turn.completed',usage:{}}));`,{mode:0o700});
- for(const [effort,total,searchLimit] of [['high',30,12],['max',80,25],['ultra',80,25]]){
+ for(const [effort,total,baseline,searchLimit] of [['high',30,8,12],['max',80,20,25],['ultra',80,20,25]]){
   // Conflicting environment defaults deliberately exercise selection from the actual scoped relay.
   const defaults={...env,OPENAI_REASONING_EFFORT:'max',FORMBENCH_LOCAL_CODEX_EFFORT:effort==='high'?'max':'high'};
   const scoped=withLocalCodex(defaults,{binary,model:'fixture-model',effort});
-  assert.deepEqual(discussionBudget(scoped),{total:total*minute,interview:8*minute,search:searchLimit*minute,interfaceReview:8*minute});
+  assert.deepEqual(discussionBudget(scoped),{total:total*minute,interview:8*minute,baseline:baseline*minute,search:searchLimit*minute,interfaceReview:8*minute});
   allocated.length=0;
   const res=await design(req({action:'discuss',prompt}),scoped,()=>assert.fail('unexpected API request'));
   const reply=await res.json();assert.equal(res.status,200,JSON.stringify(reply));assertReady(reply);
   // Short source-document I/O has its own deadline.
-  assert.deepEqual(allocated.filter(ms=>ms>=minute),[total,8,8,searchLimit,searchLimit,8].map(value=>value*minute));
+  assert.deepEqual(allocated.filter(ms=>ms>=minute),[total,8,baseline,searchLimit,searchLimit,8].map(value=>value*minute));
  }
 });
 

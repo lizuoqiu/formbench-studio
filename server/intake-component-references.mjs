@@ -15,12 +15,18 @@ function pathMentionsModel(url,model){
   }catch{return false;}
 }
 
+function modelPages(observed,model,cited){
+  const origins=new Set(cited.map(url=>new URL(url).hostname));
+  return [...observed].filter(url=>pathMentionsModel(url,model)).sort((a,b)=>
+    Number(origins.has(new URL(b).hostname))-Number(origins.has(new URL(a).hostname)));
+}
+
 // Keep the candidate fixed. The model may point only at a receipt selected by
 // the server and quote its text; the caller verifies the original bytes again.
 export async function repairComponentQuote({candidate,requiredInterface,observed,unavailable,urlKey,fetchDocument,start},env,send,signal){
   const {modelId,interfaceKind,interfaceDescription}=candidate;
   const cited=candidate.sources.flatMap(ref=>observedReferenceUrls(ref?.url,observed));
-  const urls=[...new Set([...[...observed].filter(url=>pathMentionsModel(url,modelId)),...cited])]
+  const urls=[...new Set([...cited,...modelPages(observed,modelId,cited)])]
     .filter(url=>!unavailable.has(url)).slice(0,3);
   if(!urls.length)return [];
   const documents=[];
@@ -28,7 +34,7 @@ export async function repairComponentQuote({candidate,requiredInterface,observed
     try{
       const doc=await readTechnicalDocument(url,{signal,fetchSource:fetchDocument});
       const excerpt=await intakeDocumentExcerpt(doc,signal);
-      if(excerpt)documents.push({documentId:'D'+(documents.length+1),url,excerpt});
+      if(excerpt.length>=8)documents.push({documentId:'D'+(documents.length+1),url,excerpt});
     }catch{signal.throwIfAborted();}
   }
   if(!documents.length)return [];
@@ -56,7 +62,8 @@ export async function recoverComponentReferences({candidate,observed,unavailable
   const quotes=[...new Set(candidate.sources.filter(ref=>typeof ref.quote==='string'&&ref.quote.trim().length>=8&&ref.quote.length<=240&&
     observed.has(urlKey(ref.url))).map(ref=>ref.quote))];
   if(!quotes.length)return null;
-  let state={modelId,interfaceKind,unavailableUrls:[...unavailable],searchStarted:Boolean(stored?.searchStarted),urls:same?[...stored.urls||[]]:[]};
+  let state={modelId,interfaceKind,unavailableUrls:[...unavailable],searchStarted:Boolean(stored?.searchStarted&&(same||!stored.modelId)),
+    urls:same?[...stored.urls||[]]:[],selectedUrls:same?[...stored.selectedUrls||[]]:[]};
   await save(state);
   const tried=new Set([...unavailable,...candidate.sources.map(ref=>urlKey(ref.url))]);
   const check=async urls=>{
@@ -70,8 +77,8 @@ export async function recoverComponentReferences({candidate,observed,unavailable
     }
     return sources.length?verify([{...candidate,sources}],sources.length):null;
   };
-  const matching=[...observed].filter(url=>pathMentionsModel(url,modelId));
-  const existing=await check([...state.urls,...matching]);
+  const matching=modelPages(observed,modelId,candidate.sources.flatMap(ref=>observedReferenceUrls(ref?.url,observed)));
+  const existing=await check([...state.selectedUrls,...matching]);
   if(existing||!canSearch||state.searchStarted)return existing;
   state={...state,searchStarted:true};
   await save(state); // reserve this one lookup even if the response is interrupted
@@ -88,5 +95,7 @@ export async function recoverComponentReferences({candidate,observed,unavailable
     nativeWebEvidence:true,onNativeEvidence:rememberLookup});
   await rememberLookup({urls:result.webSourceUrls,queries:result.webQueries});
   const selected=(Array.isArray(result.value?.urls)?result.value.urls:[]).map(urlKey).filter(url=>observed.has(url));
-  return check([...selected,...state.urls.filter(url=>pathMentionsModel(url,modelId))]);
+  state.selectedUrls=selected;
+  await save(state);
+  return check(selected);
 }

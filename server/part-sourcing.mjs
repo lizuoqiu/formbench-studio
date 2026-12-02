@@ -1,4 +1,4 @@
-import {marketConfigured} from './taobao-catalog.mjs';
+import {marketConfigured,taobaoDetailUrl} from './taobao-catalog.mjs';
 import {readTaobaoPurchase,applyTaobaoPurchase} from './taobao-part-offer.mjs';
 import {hardwareScopeInstructions} from './device-connection.mjs';
 import {packagingPage} from './bom-procurement.mjs';
@@ -8,7 +8,8 @@ import {readProductOffer} from './product-offer-reader.mjs';
 import {checkModulePlan,intakeSelectionSchema,modulePlanInstructions,modulePlanSchema,moduleSelectionMethod,requirementPlanInstructions,requirementPlanIssues,reviewModulePlan,selectionUserContext} from './part-selection.mjs';
 import {inspectProductDocument} from './part-visual-reference.mjs';
 import {verifyFactoryInterfaces} from './factory-interfaces.mjs';
-import {proposedOrderIdentity,selectedOrderIdentity} from './documented-part-identity.mjs';
+import {containsOrderCode,proposedOrderIdentity,selectedOrderIdentity} from './documented-part-identity.mjs';
+import {modelMention} from './model-spelling.mjs';
 import {architectureInstructions, architectureSchema, bindSelectionMembers, selectionArchitectureSchema, inspectArchitecture, productBoundaryIssues, validateArchitecture, motionRequirementsInstructions, motionRequirementsSchema, validMotionRequirements} from './design-architecture.mjs';
 import {partIdentity,factoryKinds} from '../part-records.js';
 import {MAX_DESIGN_PARTS} from '../cad-plan.js';
@@ -33,22 +34,33 @@ export const selectionSchema=object({name:string,summary:string,modulePlan:modul
 })}});
 export async function selectParts(ctx,env,send,signal,dependencies={}){
   const [guide,policy]=await Promise.all([officialStageGuide('planning',env),hardwarePolicyGuide('planning',env)]);
+  const taobaoShortlist=ctx.taobaoShortlist??ctx.intake?.componentResearch?.supplyComparison?.approaches??[];
   const previous=ctx.baseDesign||ctx.repairCandidate?.design;
   let reselection=ctx.reselection;
   if(ctx.intake&&reselection){
-    const {reason,failedApproach,requiredInterface,previousParts}=reselection;
-    reselection={reason,failedApproach,requiredInterface,previousParts:previousParts?.map(({model,kind,purpose})=>({model,kind,purpose}))};
+    const {reason,failedApproach,requiredInterface,previousParts,issues,marketAlternatives}=reselection;
+    reselection={reason,failedApproach,requiredInterface,previousParts:previousParts?.map(({model,kind,purpose})=>({model,kind,purpose})),
+      ...(issues?.length?{issues}:{}),...(marketAlternatives?.length?{marketAlternatives}:{})};
   }
+  const marketRows=[
+    ...taobaoShortlist.flatMap(a=>a.parts.flatMap(p=>(p.sourceUrls||[p.sourceUrl]).map(url=>({title:[p.manufacturer,p.modelId,p.orderCode].filter(Boolean).join(' '),url})))),
+    ...(reselection?.marketAlternatives||[]).flatMap(p=>p.candidates)
+  ];
+  const observedOffers=new Set(marketRows.map(r=>taobaoDetailUrl(r.url)).filter(Boolean));
+  const partSchema=selectionSchema.properties.parts;
+  const withMarketLink=observedOffers.size?{...partSchema,items:object({...partSchema.items.properties,
+    marketReference:{type:'string',enum:['',...observedOffers],description:'若本行选用了输入中已观察的淘宝商品，引用对应商品网址。没有则填空字符串。'}})}:partSchema;
   const request={instructions:(ctx.intake?hardwareScopeInstructions+'\n':'')+guide.text+'\n'+architectureInstructions+'\n'+motionRequirementsInstructions+'\n'+designObjectScope+'\n'+policy.text+'\n'+modulePlanInstructions+'\n若提供 reselection，它记录的是先前实现路径的具体失败和约束。保持用户的原始目标，重选受影响模块，不把失败方案或评语当作用户原话。当前只做 Intake：选择一个可行架构、初始 BOM 和功能验收要求；不要在此完成 LLD、孔距、精确扭矩、公差、接线端子坐标或 CAD 推导。后续逐件研究、建模与修复阶段负责这些问题，能够纠正初始选型。不要试图在没有资料时穷尽解决整个项目。根据用户的目标与讨论，规划完整产品及 BOM，随后系统会逐件联网查证并下载 CAD。选完整厂名和准确订货型号，接口引用只写入 modulePlan，不猜测三轴尺寸。每个 purchase 行（包括普通外接电源和线材）指定能查到单品的具体制造商与订货型号，通用额定值、长度或接头组合填 spec。厂商或供应商有目录号时填入 orderIdentity；同类产品的搜索词不能作为最终采购型号。优先采用资料充分、控制链简明的成品驱动/通信模块；已有模块能完成时不堆叠裸芯片自制电路。数量可包含多份同型号。自制结构、需购买原料、整件已含附件分别写 custom、material、included，已含子件在 spec 写包含关系。尊重用户所有关键功能。核对接口的用途与供电要求，手机连接要区分数据与电机能源来源。确定主体必要的外壳、内部件、安装连接和线缆出口；先保留成品已有的壳体及配套，不为已有封装的产品重复设计外壳。外壳列 enclosure，内部安装件必须 mounted，独立外置配套列 external / loose。关键功能、轴数和主体完整性写入可检验的 requirements。由 AI 自主决定所有工程细节，不向用户要孔位或选型。总共不超过 '+MAX_DESIGN_PARTS+' 行，相同型号数量合并。返回精简方案、requirements 及完整零件表。',
     tools:[{type:'web_search'}],tool_choice:'required',max_tool_calls:5,include:['web_search_call.action.sources'],
     input:JSON.stringify({...selectionUserContext(ctx),previousMotionRequirements:ctx.previousMotionRequirements,...(reselection?{reselection}:{}),
       previous:ctx.intake&&previous?{parts:previous.parts?.map(({model,kind,spec,qty,role,placement})=>({model,kind,spec,qty,role,placement}))}:previous,
-      taobaoShortlist:ctx.intake?.componentResearch?.supplyComparison?.approaches,planningMethod:moduleSelectionMethod}),text:format('part_selection',intakeSelectionSchema(ctx.intake,ctx.intake?
-       {...selectionSchema,properties:{...selectionSchema.properties,architecture:selectionArchitectureSchema}}:selectionSchema))};
+      ...(taobaoShortlist.length?{taobaoShortlist}:{}),planningMethod:moduleSelectionMethod}),text:format('part_selection',intakeSelectionSchema(ctx.intake,ctx.intake?
+       {...selectionSchema,properties:{...selectionSchema.properties,parts:withMarketLink,architecture:selectionArchitectureSchema}}:selectionSchema))};
   if(ctx.intake)request.instructions+=' 架构 members 用本次 parts 的零基 partIndex 和 deviceUse；程序从该行取得货号、安装和采购类别。';
   if(ctx.intake)request.instructions+='\n'+requirementPlanInstructions+' 既有体验原话在 experienceTerms，不能把自动送达改为用户主动取回。核心件可用两项原厂资料：sourceUrl 为技术页，orderSourceUrl 为能对应真实购买配置的原厂订货页；同页或不适用填空字符串。interfaceQuote 是阅读线索，独立资料审核会自行阅读原文。';
   if(ctx.intake)request.instructions+=' 单独购买的材料也需选具体可订购的品名、规格和有售的配置。有目录号就记录。加工商包料时在 custom 行说明，避免让用户重复购买原料。';
   request.instructions+=' 采购入口固定为淘宝。优先选本次淘宝商品候选，原厂订货页用于识别型号、接口和 CAD；购买配置、现货和随货内容由淘宝接口单独核实。只为查证已选器件的技术能力和原厂型号使用网页工具。';
+  if(reselection?.marketAlternatives?.length)request.instructions+=' marketAlternatives 里每个候选都带着实际淘宝标题。仅重选缺货或未能匹配的行，保留其用途、连接两端和必要规格，并复用已通过的行。优先选已有候选中能明确识别订货配置、能查到资料的型号。组合改变时同步调整实际需要的配套。自备、随货和定制必须有原需求或现有产品资料依据。';
   let result,moduleEvidence;
   const observed=new Set(),verifiedSources=new Map();
   const readDocument=ctx.intake?recoverSelectionDocument(createHardwareDocumentReader(env,send,signal,{
@@ -86,9 +98,12 @@ export async function selectParts(ctx,env,send,signal,dependencies={}){
       previousParts:parts,previousModulePlan,...(ctx.intake?{previousRequirementPlan:result.value.requirementPlan}:{}),task:'保留经过核实的选型，按所列具体缺口增量重选。查能通过接口工作的新模块、扩展件或技术资料，修正实际分工与 BOM，并同步核心行索引。'});
   }
   const evidence=inspectArchitecture(result.value.architecture,result.value.parts);
-  const parts=result.value.parts.map(({orderIdentity,...part})=>{
+  const parts=result.value.parts.map(({orderIdentity,marketReference,...part})=>{
     const identity=selectedOrderIdentity(part.model,orderIdentity);
-    return {...part,...(identity?{selectedIdentity:identity}:{}),...(['purchase','material'].includes(part.kind)?{procurementChannel:'taobao'}:{})};
+    const matching=marketRows.filter(row=>row?.title&&(identity?.orderCode&&containsOrderCode(row.title,identity.orderCode)||
+      modelMention(row.title,identity?.productName||part.model))).map(row=>taobaoDetailUrl(row.url));
+    const marketLinks=[...new Set([marketReference,...matching].filter(url=>observedOffers.has(url)))].slice(0,4);
+    return {...part,...(identity?{selectedIdentity:identity}:{}),...(['purchase','material'].includes(part.kind)?{procurementChannel:'taobao',...(marketLinks.length?{marketLinks}:{})}:{})};
   });
   return {...result.value,...(ctx.intake?{intake:ctx.intake}:{}),moduleEvidence,parts,...(evidence.issues.length?{architectureIssues:evidence.issues}:{}),
     generation:{...responseProvenance({...result,sourceUrls:[...observed]}),skills:guide.sources,policy:policy.skill}};

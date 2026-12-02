@@ -14,7 +14,7 @@ import {connectionPathInstructions,hardwareScopeInstructions,terminalProcessingI
 
 const string={type:'string'};
 const kinds=['module','custom-fabrication'],interfaces=['signal','command','programmable','mechanical','fabrication'];
-const candidateSchema=record({kind:{type:'string',enum:kinds},component:string,modelId:string,identityEvidence:nullableIntakeIdentityEvidence,
+const candidateSchema=record({kind:{type:'string',enum:kinds},component:string,modelId:string,orderSourceUrl:string,identityEvidence:nullableIntakeIdentityEvidence,
  interfaceKind:{type:'string',enum:interfaces},interfaceDescription:string,projectWork:string,
  sources:{type:'array',maxItems:3,items:record({url:string,quote:string})}});
 const proposalFormat=variants=>record({candidates:{type:'array',maxItems:3,items:variants?record({...candidateSchema.properties,
@@ -85,8 +85,9 @@ export async function researchIntakeComponent(input,env,send,signal){
    for(const ref of references.slice(0,maxSources)){
     const sourceUrl=urlKey(ref?.url),quote=ref?.quote;
     if(!bounded(quote,240)||unreadable.has(sourceUrl))continue;
+    const orderSourceUrl=observedReferenceUrls(p.orderSourceUrl,observed)[0];
     const doc=await verifyIntakeVariantInterface({model:p.modelId,interfaceKind:p.interfaceKind,requiredInterface:need.requiredInterface,componentDuty:need.role,
-     interfaceDescription:p.interfaceDescription,sourceUrl,interfaceQuote:quote,identityEvidence:p.identityEvidence},observed,{signal,fetchSource:fetchDocument,assessIdentity,readDocument});
+     interfaceDescription:p.interfaceDescription,projectWork:p.projectWork,evidenceScope:'model-interface',sourceUrl,orderSourceUrl,interfaceQuote:quote,identityEvidence:p.identityEvidence},observed,{signal,fetchSource:fetchDocument,assessIdentity,readDocument});
     if(doc.reason==='source-unreadable')unreadable.add(sourceUrl);
     const check={component:p.component,modelId:p.modelId,sourceUrl,status:doc.status,reason:doc.reason,...(doc.detail?{detail:doc.detail}:{})};
     if(!checks.some(c=>c.modelId===check.modelId&&c.sourceUrl===sourceUrl&&c.reason===check.reason))checks.push(check);
