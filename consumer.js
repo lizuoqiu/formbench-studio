@@ -760,7 +760,7 @@ function functionalDetails(d){
   const group=items=>[...new Set(items.map(x=>name(x.partIndex)))].join(' / ');
   const path=[group(interaction.controls),Number.isInteger(controller)?name(controller):'',group(interaction.outputs)].filter(Boolean).filter((v,i,a)=>!i||v!==a[i-1]).join(' → ');
   const refs=new Set([...interaction.controls.flatMap(c=>c.signalPins),...interaction.outputs.map(o=>o.signalPin),...(interaction.systemEvents||[]).flatMap(e=>e.sourcePins)]);
-  const kindName={touch:'触摸面',button:'按键',display:'显示屏',clock:'实时时钟',light:'指示灯',sound:'声音输出'};
+  const kindName={touch:'触摸面',button:'按键',display:'显示屏',clock:'实时时钟',light:'指示灯',sound:'声音输出',microphone:'麦克风输入',wifi:'Wi-Fi 通信'};
   const builtIn=factoryInterfaces(parts[controller]).filter(x=>refs.has('builtin:'+x.id)).map(x=>`<li><a href="${esc(x.sourceUrl)}" target="_blank" rel="noopener noreferrer">${kindName[x.kind]} · 查看型号资料 ↗</a></li>`).join('');
   const kinds={signal:'信号',power:'供电',ground:'共地'};
   const rows=interaction.connections.map((w,i)=>`<tr><td><button class="connection-link" type="button" data-focus-wiring="${i}" aria-label="查看${name(w.fromPartIndex)} ${esc(w.fromPin)} 到${name(w.toPartIndex)} ${esc(w.toPin)}">${kinds[w.kind]} ↗</button></td><td>${name(w.fromPartIndex)} <code>${esc(w.fromPin)}</code></td><td>${name(w.toPartIndex)} <code>${esc(w.toPin)}</code></td></tr>`).join('');

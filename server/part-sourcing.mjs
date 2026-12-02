@@ -7,7 +7,7 @@ import {recoverSelectionDocument} from './selection-document-recovery.mjs';
 import {readProductOffer} from './product-offer-reader.mjs';
 import {checkModulePlan,preserveAccessoryCores,intakeSelectionSchema,modulePlanInstructions,modulePlanSchema,moduleSelectionMethod,requirementPlanInstructions,requirementPlanIssues,reviewModulePlan,selectionUserContext} from './part-selection.mjs';
 import {inspectProductDocument} from './part-visual-reference.mjs';
-import {verifyFactoryInterfaces} from './factory-interfaces.mjs';
+import {verifyFactoryInterfaces,selectedFactoryInterfaces} from './factory-interfaces.mjs';
 import {containsOrderCode,proposedOrderIdentity,selectedOrderIdentity} from './documented-part-identity.mjs';
 import {modelMention} from './model-spelling.mjs';
 import {architectureInstructions, architectureSchema, bindSelectionMembers, selectionArchitectureSchema, inspectArchitecture, productBoundaryIssues, validateArchitecture, motionRequirementsInstructions, motionRequirementsSchema, validMotionRequirements} from './design-architecture.mjs';
@@ -157,7 +157,7 @@ export async function researchPart(part,env,send,signal){
     input:JSON.stringify({name:part.name,model:part.model,spec:part.spec,purpose:part.purpose,kind:part.kind,selectedIdentity:part.selectedIdentity,requiredFactoryFunctions:part.requiredFactoryFunctions,
       ...(part.billOnly?{stage:'当前仅作 BOM 选型与采购交接，查能确认这个订货型号、供电和所需接口的资料即可。CAD、图片和外形尺寸将在下阶段另查，相应字段可留空。'}:{}),
       orderIdentity:'model 保留原选型。另在 orderIdentity 分别写厂家、原厂商品名、完整制造商订货号和版本。以实际读到的单品页或规格书为准，未知字段留空。分别核对这些字段，不要求原厂把它们印成同一行。',
-      factoryClaims:'成品主控的自带功能如果用于本设计，每项给 id（小写英文标识）、kind、实际打开的该型号技术/单品页和一句原文 quote。kind 可用 '+factoryKinds.join(', ')+'；无线通信记 wifi，摘录同一型号的无线规格或内置无线接口原文。用标有完整型号且写明该功能的网页或 PDF，摘录短而完整的原文，勿翻译。其他零件及外接附件填 []。这些只描述出厂已经装好、不需要用户布线的功能。',
+      factoryClaims:'成品主控的自带功能如果用于本设计，每项给 id（小写英文标识）、kind、实际打开的该型号技术/单品页和一句原文 quote。kind 可用 '+factoryKinds.join(', ')+'；板载拾音记 microphone，发声记 sound；Wi-Fi 通信记 wifi，摘录同一型号的无线规格或内置无线接口原文。用标有完整型号且写明该功能的网页或 PDF，摘录短而完整的原文，勿翻译。其他零件及外接附件填 []。这些只描述出厂已经装好、不需要用户布线的功能。',
       ...(part.kind==='included'?{includedPart:'该件随主机或套件提供，无需另购。查该内件自身的机械资料、安装基准及对应 CAD；没有单卖商品页可以留空。整套商品页仅作包含关系依据，不用整套 CAD 代替这个内件。'}:{}),targetedQuestion:part.researchQuestion,previousEvidence:part.previousEvidence,
       identityRule:'顶层 model 与全部商品/图纸/CAD/尺寸必须对应当前选定的完整订货型号，确认一致时逐字保留输入 model。建议换型时，把每个不同型号及其独立来源放在 alternatives，不得把替代型号的链接、尺寸或 CAD 写入当前型号的字段。没有资料的字段留空。alternatives 最多三项，只有实际来源支持的候选才列出；不在查证阶段替换 BOM。',
       ...(part.researchDraft?{unverifiedPartial:part.researchDraft,previousFailure:'上次查询输出不完整，不作为已验证资料。复用仍有效的查询并返回完整结构化对象。'}:{}),
@@ -418,6 +418,21 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
         }
         if(session)session['taobao:'+key]=inputs;
         cache[key]=record;
+      }
+      const selection=dependencies.billSelection||dependencies.selection;
+      if(selection){
+        // Refresh only capabilities inherited from the independent selection
+        // review. A failed new quotation stays failed, even on the same SKU.
+        const prior=(record.factoryInterfaces||[]).filter(v=>v.origin!=='selection-review');
+        const selected=record.identityStatus==='matched'&&partIdentity(record)===key?
+          selectedFactoryInterfaces({...part,selectedIdentity:part.selectedIdentity||record.selectedIdentity},selection):[];
+        const inherited=selected.filter(v=>!prior.some(p=>p.id===v.id||p.kind===v.kind));
+        if(inherited.length||record.factoryInterfaces?.some(v=>v.origin==='selection-review')){
+          record.factoryInterfaces=[...prior,...inherited];
+          record.factoryChecks=[...(record.factoryChecks||[]).filter(v=>v.reason!=='selection-review'),
+            ...inherited.map(({id,kind})=>({id,kind,status:'verified',reason:'selection-review'}))];
+          if(inherited.length)track(env,'part.factory-reused',{partIndex:dependencies.parentIndex??index,count:inherited.length});
+        }
       }
       // Try a focused, evidence-only repair here once, before spending time
       // building geometry for an interface the selected module cannot prove.

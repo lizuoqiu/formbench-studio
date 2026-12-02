@@ -2,7 +2,7 @@ import {readTechnicalDocument} from './technical-document.mjs';
 import {decodeDocumentHtml} from './model-spelling.mjs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {factoryKinds} from '../part-records.js';
+import {factoryKinds,partIdentity} from '../part-records.js';
 import {inspectProductDocument,selectionPageContent} from './part-visual-reference.mjs';
 import {documentedPartIdentity,documentedSelectionIdentity} from './documented-part-identity.mjs';
 
@@ -10,6 +10,7 @@ const urlKey=v=>{try{const u=new URL(v);u.hash='';return u.protocol==='https:'&&
 const plain=x=>String(x||'').normalize('NFKC').replace(/<[^>]*>/g,' ').replace(/&(?:nbsp|#160);/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;|&#34;/gi,'"').replace(/&apos;|&#39;/gi,"'").replace(/\s+/g,' ').trim();
 const cues={touch:/touch|触摸|触控|タッチ/i,button:/button|push.?switch|按键|按钮|ボタン/i,display:/screen|display|lcd|oled|tft|e.ink|屏|显示|ディスプレイ/i,
 clock:/real[ -]?time clock|\brtc\b|实时时钟|リアルタイムクロック/i,light:/\bled\b|indicator|指示灯|发光二极管/i,sound:/speaker|buzzer|扬声器|蜂鸣器|喇叭|スピーカー/i,
+microphone:/\bmicrophones?\b|麦克风|话筒|マイク/i,
 wifi:/\bwi[\s‐‑–-]?fi\b|\bWLAN\b|802\.11[a-z0-9]|无线局域网/i};
 const unsupported=/\b(?:not included|not equipped|optional|sold separately|external accessory|without|no (?:built.in |onboard )?(?:touch|button|lcd|display|screen|rtc|speaker|buzzer|light))\b|选配|另购|未配备|不含|不带|无触控|不支持/i;
 const listedCode=/(?:\b(?:SKU|MPN|manufacturer(?:['’]s)? part (?:number|no\.?)|order(?:ing)? (?:code|no\.?))\b|订货号|货号|品番|型番)\s*[:：#]?\s*([a-z0-9][a-z0-9._/+–-]*\d[a-z0-9._/+–-]*|\d+)/gi;
@@ -20,10 +21,46 @@ const specific={...cues,touch:/touch[\s-]*(screen|panel|sensor)|触控屏|触摸
 function installedQuote(passages,kind){
  for(const passage of passages){
   if(passage.length<8||passage.length>240||peripheral.test(passage)||unsupported.test(passage))continue;
+  if(kind==='microphone'&&/\b(?:jack|amplifier|adapter|interface|preamp|port|provision for|no|none)\b|插孔|未装|无麦克风/i.test(passage))continue;
   const marker=passage.search(installed),feature=passage.search(specific[kind]);
   if(marker>=0&&feature>=marker&&feature-marker<75)return passage;
  }
  return '';
+}
+
+// A selected kit can have a separate ordering page and a shared technical manual.
+// Reuse passages the independent reader actually cited for the current configuration.
+export function selectedFactoryInterfaces(part,selection){
+ const evidence=selection?.moduleEvidence,key=partIdentity(part);
+ if(!key||evidence?.review?.verdict!=='accept'||part.placement!=='mounted'||!['purchase','included'].includes(part.kind))return [];
+ const cores=selection.modulePlan?.coreParts?.filter(c=>c.use==='documented-module'&&partIdentity(selection.parts[c.partIndex])===key)||[];
+ if(cores.length!==1)return [];
+ const core=cores[0],selected=selection.parts[core.partIndex],id=selected.selectedIdentity;
+ const matches=other=>other?.orderCode===id.orderCode&&(other.revision||'')===(id.revision||'')&&other.manufacturer===id.manufacturer;
+ if(!id?.orderCode||!id.manufacturer||selected.placement!==part.placement||selected.kind!==part.kind||
+    (part.selectedIdentity&&!matches(part.selectedIdentity)))return [];
+ const found=new Map();
+ for(const s of evidence.sources||[]){
+  const reading=s.reading;
+  if(s.partIndex!==core.partIndex||partIdentity(s)!==key||s.status!=='verified'||!matches(s.documentIdentity)||reading?.decision!=='supported')continue;
+  const bound=row=>urlKey(row.sourceUrl)&&/^[a-f0-9]{64}$/.test(row.sourceSha256)&&
+    reading.documents?.some(d=>d.url===row.sourceUrl&&d.sha256===row.sourceSha256);
+  if(!bound(s)||!reading.identity?.some(row=>bound(row)&&row.sourceUrl===(core.orderSourceUrl||s.sourceUrl)))continue;
+  const radio=evidence.review.wirelessChecks?.some(w=>w.medium==='wireless'&&w.boardPartIndex===s.partIndex&&w.sourceUrl===s.sourceUrl);
+  for(const row of reading.physicalInterface||[]){
+   const quote=row.text;
+   if(!bound(row)||!quote||quote.length<8||quote.length>240||peripheral.test(quote)||unsupported.test(quote))continue;
+   const mic=cues.microphone.test(core.projectWork)&&installedQuote([quote],'microphone');
+   const wifi=radio&&row.sourceUrl===s.sourceUrl&&cues.wifi.test(quote)&&
+     (installedQuote([quote],'wifi')||/\bconnects?\b|连接|联网/i.test(quote));
+   for(const [kind,matched] of Object.entries({microphone:mic,wifi})){
+    if(!matched||found.has(kind))continue;
+    found.set(kind,{id:kind,kind,model:part.model,quote,sourceUrl:row.sourceUrl,sourceSha256:row.sourceSha256,
+      documentIdentity:s.documentIdentity,origin:'selection-review'});
+   }
+  }
+ }
+ return [...found.values()];
 }
 function containsFeatureQuote(doc,quote){
  const key=plain(quote).toLowerCase();
@@ -191,7 +228,7 @@ export async function verifyFactoryInterfaces(claims,record,fetchSource,signal,o
   for(const p of pending){
    if(p.result)continue;
    if(!doc){if(p.reason==='unreadable')p.reason='model-unconfirmed';continue;}
-   const literal=p.quote&&containsFeatureQuote(doc,p.quote)&&
+   const literal=p.kind!=='microphone'&&p.quote&&containsFeatureQuote(doc,p.quote)&&
      (p.kind!=='wifi'||doc.specifications.wifi?.includes(p.quote)||installedQuote([p.quote],'wifi'));
    const statement=literal?p.quote:installedQuote(doc.passages,p.kind);
    const quote=statement||doc.specifications[p.kind];

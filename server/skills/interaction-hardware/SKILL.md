@@ -1,7 +1,7 @@
 ---
 name: interaction-hardware
 metadata:
-  revision: 2026.11.27.2
+  revision: 2026.12.02.1
 description: 把人与设备之间的物理互动变成有安装位置的零件、可制造的形体和可预览的动作。
 ---
 
@@ -102,6 +102,8 @@ cadPlan.joints 表示设备驱动的转轴，按从基座到末端的顺序定�
 直接切换电源的机械开关可以作为操作输入：在 signalPins 中列其实际接通/断开使用的电源触点，并用 power 接线记录上游输入和下游输出，不为此虚构 GPIO。转动、按压或滑动输入仍须有独立活动几何、固定基座及有效行程，不能让整件定位盒代替旋钮运动。普通传感或按键信号仍须追踪到真实主控输入。
 
 ## 让操作触发可观察的状态变化
+
+主控自带的 microphone 是采音输入，sound 是发声输出。采音事件用 systemEvents.kind="feedback"，partIndex 指该主控，sourcePins 单独引用已核实的 builtin:<microphone 功能 id>。需要记录时，将该事件列入 recorder.sampleEvents。外接麦克风仍须接线。采样和无线发送分别引用各自的证据，使用者的智能终端负责的分析、存储或通知按既定方案另验。演示事件只能证明网页状态可切换。
 
 当用户从已有手机或电脑通过本地网络使用设备，设备提供的网页使用 outputs.kind="web"，partIndex 为安装在装置内的主控，signalPin 引用该型号查证过的 builtin:<wifi 功能 id>，bodyIndices=[]、motion=null。网页按键用 kind="command"，partIndex 为该主控，signalPins 使用同一个无线接口引用，其余机械字段为空或零。网页连接/断开事件可用该无线接口，网页可发起校时、标定和启停。用专用硬件的传感事件表示标定或运行时的实际取样。说明网页如何建立连接、记录如何保存及再次访问；不为浏览器另买显示屏，不给无线通路画导线。
 

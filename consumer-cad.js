@@ -918,7 +918,7 @@ export function mountConsumerCad(container,design,options={}){
   const part=button.dataset.ccDownload;if(part&&concept?.shell)download(encodeSTL(concept.shell[part],'FormBench concept enclosure; mm; no fit or manufacturing validation'),`concept-${part}-${concept.shell.sizeMm.map(n=>Number(n.toFixed(1))).join('x')}-mm.stl`,'model/stl');
   if(button.hasAttribute('data-cc-assembly-stl')&&geometry?.exact)download(assemblyStl(concept,activePlan.motions,motionProgress,activePlan.joints,jointValues),cadDownloadName(design.name+'-assembly'),'model/stl');
   if(button.hasAttribute('data-cc-fabrication')){
-   try{const {fabricationZip}=await import('./fabrication-package.js');const bytes=fabricationZip(design,geometry);if(!disposed)download(bytes,'formbench-fabrication.zip','application/zip');}catch(error){if(!disposed)status.textContent=error.message;}return;
+   try{const {fabricationZip}=await import('./fabrication-package.js');const bytes=fabricationZip({...design,cadPlan:activePlan},geometry);if(!disposed)download(bytes,'formbench-fabrication.zip','application/zip');}catch(error){if(!disposed)status.textContent=error.message;}return;
   }
   if(button.hasAttribute('data-cc-urdf')){
    button.disabled=true;

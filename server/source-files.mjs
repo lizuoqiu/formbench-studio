@@ -141,7 +141,19 @@ export async function importSourceCad(record,env,{signal,fetcher=sourceFetch,par
       const model=await parser(bytes,filename,signal);
       if(model.sizeMm.some(n=>!Number.isFinite(n)||n<=0||n>2000))throw Error('CAD 的毫米尺寸超出工作台范围。');
       const conflict=wholePartExtentConflict(record,{sizeMm:model.sizeMm,filename,sourceUrl:response.url});
-      if(conflict){conflicts.push(conflict);continue;}
+      if(conflict){
+        // An assembly can include an optional accessory, or its outline can
+        // extend past the PCB datum. Keep measured landmarks for reconstruction
+        // without promoting this archive to the complete selected configuration.
+        if(record.cadAuthority==='manufacturer'&&model.meshes?.length>1){
+          const {coordinateSystem,meshCount,meshes}=cadGeometrySummary(model);
+          const diagonal=({boundsMm:[lo,hi]})=>Math.hypot(...hi.map((n,k)=>n-lo[k]));
+          conflict.partialReference={coordinateSystem,meshCount,
+            scope:'原厂文件中若干较大的子件，按外廓对角线排序。须核对各件是否属于当前配置，仅用于定位基准和重建。',
+            meshes:meshes.sort((a,b)=>diagonal(b)-diagonal(a)).slice(0,16)};
+        }
+        conflicts.push(conflict);continue;
+      }
       const id=randomUUID(),folder=join(assetRoot(env),id),extension=extname(filename).toLowerCase();
       const sourceFile='source'+extension;
       await mkdir(folder,{recursive:true});

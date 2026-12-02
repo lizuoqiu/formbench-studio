@@ -237,8 +237,20 @@ test('rejects exploded or partial CAD before persistence, tries another candidat
   const record={model:'Counter C8',sourceUrl:'https://vendor.example/counter',extentMm:[41,22,13],cadUrl:'https://vendor.example/downloads',cadAuthority:'manufacturer'};
   let offerWhole=false;const read=[];
   const fetcher=async(url)=>({url,bytes:Buffer.from(url===record.cadUrl?'<a href="case.stl">Case</a>'+(offerWhole?'<a href="whole.stl">Complete instrument</a>':''):'model')});
-  const parser=async(b,n)=>{read.push(n);return {sizeMm:n==='case.stl'?[93,44,5]:[22.3,13.1,40.8],meshes:[]};};
-  await assert.rejects(importSourceCad(record,{FORMBENCH_ASSET_DIR:dir},{fetcher,parser}),e=>e.cadDimensionConflict?.filename==='case.stl'&&e.cadDimensionConflict?.meshSizeMm[0]===93);
+  const parser=async(b,n)=>{
+    read.push(n);
+    if(n!=='case.stl')return {sizeMm:[22.3,13.1,40.8],meshes:[]};
+    const meshes=[5,41].map(length=>({triangles:[[[0,0,0],[length,0,0],[0,10,1]]]}));
+    return {sizeMm:[93,44,5],meshes};
+  };
+  await assert.rejects(importSourceCad(record,{FORMBENCH_ASSET_DIR:dir},{fetcher,parser}),e=>{
+    const conflict=e.cadDimensionConflict;
+    assert.equal(conflict.filename,'case.stl');assert.equal(conflict.meshSizeMm[0],93);
+    const [largest]=conflict.partialReference.meshes;
+    assert.equal(largest.index,1);
+    assert.equal(largest.boundsMm[1][0]-largest.boundsMm[0][0],41);
+    return true;
+  });
   assert.equal((await import('node:fs/promises').then(fs=>fs.readdir(dir))).length,0);
   offerWhole=true;const asset=await importSourceCad(record,{FORMBENCH_ASSET_DIR:dir},{fetcher,parser});
   assert.equal(asset.filename,'whole.stl');assert.deepEqual(asset.sizeMm,[22.3,13.1,40.8]);assert.deepEqual(read,['case.stl','case.stl','whole.stl']);

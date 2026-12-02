@@ -176,3 +176,42 @@ test('a shared project can be reopened for revision without promoting the submit
  board.parts[4].model='LAB-T2B';
  await assert.rejects(()=>readDesignRequest(request()),/交互定义/);
 });
+
+test('only an installed microphone can supply onboard acoustic recorder samples',async()=>{
+ const {board,m}=await design();
+ const mic=quote=>evidence([{id:'audio',kind:'microphone',sourceUrl:url,quote}],
+   async()=>({url,type,bytes:Buffer.from('<main><h1>'+model+'</h1><p>'+quote+'</p></main>')}));
+ for(const q of ['Built-in microphone jack.', 'Integrated microphone connector.', 'Onboard speaker.', 'Supports an optional external microphone.'])
+  assert.deepEqual(await mic(q),[]);
+ const [installed]=await mic('The board has a built-in digital microphone.');
+ assert.equal(installed?.kind,'microphone');
+ board.parts[4].sourcing.factoryInterfaces.push(installed);
+ const sample=m.systemEvents.find(e=>e.id==='sample');
+ Object.assign(sample,{partIndex:4,sourcePins:['builtin:audio']});
+ validateInteraction(m,board);
+ for(const kind of ['sound','wifi','clock']){
+  installed.kind=kind;
+  assert.throws(()=>validateInteraction(m,board),/相符用途/);
+ }
+});
+
+test('assembly reuses independently read same-SKU capabilities without accepting a failed new quotation',async()=>{
+ const order=url+'/sku',selectedIdentity={manufacturer:'Nova',orderCode:model,revision:''};
+ const part={name:model,model,kind:'purchase',placement:'mounted',selectedIdentity};
+ const row=(text,sourceUrl=url)=>({text,sourceUrl,sourceSha256:(sourceUrl===url?'1':'2').repeat(64)});
+ const source={...row(''),model,partIndex:0,status:'verified',documentIdentity:selectedIdentity,
+  reading:{decision:'supported',identity:[row('SKU '+model,order)],documents:[url,order].map(u=>({url:u,sha256:row('',u).sourceSha256})),
+   physicalInterface:[row('Built-in digital microphone',order),row('The board connects to the network via WiFi.')]}};
+ const selection={parts:[part],modulePlan:{coreParts:[{partIndex:0,use:'documented-module',projectWork:'板载麦克风采集',sourceUrl:url,orderSourceUrl:order}]},
+   moduleEvidence:{sources:[source],review:{verdict:'accept',wirelessChecks:[{medium:'wireless',boardPartIndex:0,sourceUrl:url}]}}};
+ const failed={id:'radio_speed',kind:'wifi',status:'unverified',reason:'quote-unconfirmed'};
+ const cache={[partIdentity(part)]:{model,kind:part.kind,sourceUrl:url,identityStatus:'matched',factoryChecks:[failed]}};
+ const run=async p=>(await sourceParts([p],cache,{FORMBENCH_PROCUREMENT_CHANNEL:'deferred'},null,signal,undefined,null,{selection}))[0];
+ const r=await run(part);
+ assert.deepEqual(r.factoryInterfaces.map(v=>[v.id,v.sourceUrl]),[['microphone',order],['wifi',url]]);
+ assert.deepEqual(r.factoryChecks[0],failed);
+ assert.deepEqual((await run({...part,selectedIdentity:{...selectedIdentity,revision:'B'}})).factoryInterfaces,[]);
+ source.reading.physicalInterface[0].sourceSha256='3'.repeat(64);
+ selection.moduleEvidence.review.wirelessChecks=[];
+ assert.deepEqual((await run(part)).factoryInterfaces,[]);
+});

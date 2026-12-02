@@ -606,7 +606,7 @@ function checkMachine(model,parts) {
     check(model.controllerPartIndex!==null&&outputs.some(o=>o.id===displayId&&['display','web'].includes(o.kind)),'记录要关联控制器和用于回看的网页或显示屏。');
     check(captureStates.length&&reviewStates.length&&unique([...captureStates,...reviewStates])&&[...captureStates,...reviewStates].every(id=>byId.has(id)),'请指定互不重叠且存在的记录、回看状态。');
     check(reviewStates.every(id=>byId.get(id).outputs.some(o=>o.outputId===displayId&&o.mode==='on')),'回看时对应的网页或显示屏需要能显示记录。');
-    check(sampleEvents.length&&unique(sampleEvents)&&sampleEvents.every(id=>bySystem.get(id)?.kind==='feedback'),'记录来源必须是已接线的传感反馈事件。');
+    check(sampleEvents.length&&unique(sampleEvents)&&sampleEvents.every(id=>bySystem.get(id)?.kind==='feedback'),'记录来源必须是有实物依据的传感反馈事件。');
     const connected=new Set(reviewStates);for(let i=0;i<states.length;i++)for(const t of transitions)if(connected.has(t.to))connected.add(t.from);
     check(captureStates.every(id=>connected.has(id)),'每个记录状态都需要可到达的回看操作。');
   }
@@ -615,7 +615,9 @@ function checkMachine(model,parts) {
     check(event.sourcePins.length>0&&event.sourcePins.length<=8&&unique(event.sourcePins.map(canonicalPin)),event.label+' 须明确检测来源针脚。');
     check(event.kind==='timeout'?Number.isFinite(event.delayMs)&&event.delayMs>0&&event.delayMs<=86400000:event.delayMs===null,
       event.label+' 的超时阈值无效；非超时事件的 delayMs 应为 null。');
-    const onboard=usesFactoryInterface(model,parts,event,event.sourcePins,event.kind==='timeout'?['clock']:event.kind==='connection'?['wifi']:event.kind==='fault'?['clock','button']:event.kind==='feedback'&&!recorder?.sampleEvents.includes(event.id)?['touch','button','clock']:[]);
+    const allowed={timeout:['clock'],connection:['wifi'],fault:['clock','button'],
+      feedback:recorder?.sampleEvents.includes(event.id)?['microphone']:['microphone','touch','button','clock']};
+    const onboard=usesFactoryInterface(model,parts,event,event.sourcePins,allowed[event.kind]||[]);
     check(onboard||event.sourcePins.every(pin=>model.connections.some(w=>
       w.fromPartIndex===event.partIndex&&canonicalPin(w.fromPin)===canonicalPin(pin)||
       w.toPartIndex===event.partIndex&&canonicalPin(w.toPin)===canonicalPin(pin))),event.label+' 的检测来源未对应真实接线端点。');
