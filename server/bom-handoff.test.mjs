@@ -37,6 +37,32 @@ test('sourced bill removes a redundant purchase, keeps identity, revisions and s
  const resumed=await prepareBomHandoff(old,cache,{},null,signal,{checkpoint,assess:assert.fail,assessMembers:assert.fail});
  assert.deepEqual(resumed.selection,s);
 });
+test('legacy purchase labels with a shared maker and order code bind even while stock is unresolved',async()=>{
+ const old=structuredClone(selection);old.architecture[0].members[1].model='Acme C-11 cable';
+ const records=structuredClone(cache);records[partIdentity(parts[1])]={sourceUrl:'https://supplier.example/lead',procurement:{status:'buyer-empty'}};
+ const review=orderCode=>async ([t])=>({bindings:[{target:t.target,partIndex:1,manufacturer:'Acme',orderCode,reason:'Both reference this supplier and order code.'}]});
+ const run=orderCode=>prepareBomHandoff(old,records,{},null,signal,{assess,assessMembers:review(orderCode)});
+ assert.equal((await run('C-11')).boundSelection.architecture[0].members[1].model,parts[1].model);
+ assert.equal((await run('A3')).boundSelection.architecture[0].members[1].model,'Acme C-11 cable');
+});
+test('orderable replacement needs a usable connection; a verified fixed lead covers the redundant cable with its own source',async()=>{
+ const s=structuredClone(selection),records=structuredClone(cache);
+ const supply=s.parts[2];supply.accessorySubstitution={reason:'Correct voltage, output-end geometry was not visible'};
+ const url='https://item.taobao.com/item.htm?id=12&skuId=25',manual='https://vendor.example/ps4';
+ const record=records[partIdentity(supply)];record.productUrl=url;record.procurement={scope:'buyer-web',offer:{url,skuId:'25',title:'Acme Supply PS4',options:['PS4'],stock:'in-stock',stockText:'有货'}};
+ const assess=input=>({packages:input.documents.map(d=>{
+  const attached=d.passages.find(x=>x.text.includes('fixed plug reaches the meter'));
+  return {partIndex:d.owner,availability:'in-stock',stockRefs:[],fitStatus:d.owner!==2?'regular-item':attached?'compatible':'needs-source',
+   fitReason:'Verify the plug and attached lead',printedModel:'PS4',fitRefs:attached?[attached.ref]:[],
+   covers:attached?[{otherPartIndex:1,unitsPerPackage:1,refs:[attached.ref],reason:'Direct fixed output covers the only supply path.'}]:[]};
+ })});
+ const pending=await reviewPackages(s,records,{},null,signal,{assess,findConnection:async()=>null});
+ assert.ok(pending.issues.length);assert.equal(pending.connections[0].status,'unconfirmed');assert.equal(pending.removals.length,0);
+ const verified=await reviewPackages(s,records,{},null,signal,{assess,findConnection:async()=>({offerUrl:url,skuId:'25',passages:[
+  {text:'PS4 fixed plug reaches the meter',sourceUrl:manual,sourceSha256:'9'.repeat(64)}]})});
+ assert.equal(verified.issues.length,0);assert.equal(verified.connections[0].status,'verified');
+ assert.equal(verified.removals[0].evidence[0].url,manual);assert.equal(verified.stock.find(row=>row.partIndex===2).evidence[0].url,url);
+});
 test('partially covered quantities stay in the list and a quote from another page cannot authorize a removal',async()=>{
  const s=structuredClone(selection);s.parts[1].qty=2;
  const r=await reviewPackages(s,cache,{},null,signal,{assess});assert.equal(r.removals.length,0);assert.ok(r.issues.length);

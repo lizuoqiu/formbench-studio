@@ -1,7 +1,7 @@
 import {hardwareScopeInstructions,selectedConnectionDelivery} from './device-connection.mjs';
 import {requirementUserEvidence} from './design-requirements.mjs';
 import {prepareBomHandoff,reintroducedPurchaseIssues} from './bom-handoff.mjs';
-import {marketGaps,findMarketAlternatives} from './bom-market-repair.mjs';
+import {marketGaps,findMarketAlternatives,substituteAccessories,accessorySearchFeedback} from './bom-market-repair.mjs';
 import {signIntake,signRevisionIntake} from './intake-record.mjs';
 import {validateCadPlan,cadPlanSchema} from './cad-plan.mjs';
 import {MAX_DESIGN_PARTS} from '../cad-plan.js';
@@ -214,7 +214,9 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
   const selectionDependencies=workflow?{documentLeads:state.selectionDocumentLeads??={},
    onDocumentProgress:()=>progress({stage:'planning',message:'已保存替代资料，正在核对所选型号'})}:undefined;
   async function checkedSelection(target,attempt){
-   if(!ctx.intake||target.bomHandoff?.procurementReadiness==='sources-in-stock')return;
+   if(!ctx.intake)return;
+   if(target.bomHandoff?.procurementReadiness==='sources-in-stock'&&
+      (target.bomHandoff.accessoryConnections||!target.selection.parts.some(p=>p.accessorySubstitution)))return;
    delete target.bomHandoff;
    const marketRevisions=target.bomMarketRevisions??=[];
    for(;;){
@@ -224,9 +226,10 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     if(!prepared.report)return;
     let marketAlternatives=[];
     let marketKey;
-    if(prepared.report.procurementReadiness==='needs-confirmation'&&marketRevisions.length<2){
+    const maxMarketRevisions=Math.max(2,prepared.report.stock.length+1);
+    if(prepared.report.procurementReadiness==='needs-confirmation'&&marketRevisions.length<maxMarketRevisions){
      const gaps=marketGaps(prepared.selection,target.sources,prepared.report);
-     marketKey=JSON.stringify(gaps.map(p=>[p.model,p.qty]).sort());
+     marketKey=JSON.stringify(gaps.map(p=>[p.model,p.qty,p.ineligibleSku||'']).sort());
      if(gaps.length&&!marketRevisions.includes(marketKey)){
       const previous=target.bomMarketSearch??={};
       marketAlternatives=await findMarketAlternatives(gaps,env,send,signal,{previous,save:()=>progress({stage:'sourcing',message:'正在查可替换的在售规格'})});
@@ -240,7 +243,17 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     target.bomHandoffDiagnostic=prepared.report;
     await progress({stage:'sourcing',message:'已记录清单中需要修正的项目'});
     if(prepared.report.issues.length&&target.bomHandoffRetried)throw Object.assign(new ModelStageError('清单交接仍待修正。'+prepared.report.issues.join(' ')),{actionRequired:'independent-hardware'});
-    const replacement=await selectParts({...ctx,reselection:{issues:[...prepared.report.issues,...marketAlternatives.map(p=>p.model+'：'+p.reason)],marketAlternatives,
+    const offerOptions={previous:target.bomAccessoryOffers??={},save:()=>progress({stage:'sourcing',message:'正在逐项核对可替换配件的实际规格'})};
+    let accessory=prepared.report.issues.length?null:await substituteAccessories(prepared.boundSelection,marketAlternatives,env,send,signal,offerOptions);
+    if(!accessory&&!prepared.report.issues.length){
+     const unanswered=accessorySearchFeedback(marketAlternatives,offerOptions.previous);
+     if(unanswered.length){
+      const refined=await findMarketAlternatives(unanswered,env,send,signal,{previous:target.bomMarketSearch,save:offerOptions.save});
+      accessory=await substituteAccessories(prepared.boundSelection,refined,env,send,signal,offerOptions);
+      marketAlternatives=marketAlternatives.concat(refined);
+     }
+    }
+    const replacement=accessory||await selectParts({...ctx,reselection:{issues:[...prepared.report.issues,...marketAlternatives.map(p=>p.model+'：'+p.reason)],marketAlternatives,
      previousParts:target.selection.parts.map(({model,kind,purpose})=>({model,kind,purpose})),
      task:'针对这些证据、连线或配套缺口增量修正，优先保留已核对型号。'}},env,send,signal,selectionDependencies);
     target.selection=replacement;
@@ -248,7 +261,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     if(marketAlternatives.length)marketRevisions.push(marketKey);
     delete target.bomHandoffCheckpoint;
     await progress({stage:'sourcing',message:'正在核对修订涉及的商品与资料'});
-    await sourceParts(replacement.parts,target.sources,env,send,signal,progress,undefined,sourcingPass(target,attempt));
+    await sourceParts(replacement.parts,target.sources,env,send,signal,progress,undefined,{...sourcingPass(target,attempt),billSelection:replacement});
    }
   }
   if(workflow){
@@ -256,7 +269,9 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
    if(!hasLocalCodex(env))requireAvailableBilling(state);
    if(!state.selection){
     await progress({stage:'planning',message:'正在确定功能与零件方案'});
-    state.selection=await selectParts(ctx,env,send,signal,selectionDependencies);
+    state.selection=await selectParts(ctx,env,send,signal,{...selectionDependencies,selectionDraft:state.selectionDraft??={},
+     onDraft:()=>progress({stage:'planning',message:'已保存选型草案，正在逐件查证'})});
+    delete state.selectionDraft;
     await progress({stage:'planning',message:'零件方案已确定'});
    }
    // A repair reselects and sources its replacement BOM below. On restart the
@@ -265,16 +280,22 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     const drafted=state.draft?.value?.parts||state.candidate?.parts||state.lastDraft?.parts;
     let parts=drafted||state.selection.parts;
     const sourceAttempt=state.draft?.attempt||state.rounds?.at(-1)?.attempt||startAttempt;
-    await sourceParts(parts,state.sources,env,send,signal,progress,state.draft?.value?.cadPlan||state.lastDraft?.cadPlan,sourcingPass(state,sourceAttempt));
-    if(!drafted){await checkedSelection(state,sourceAttempt);parts=state.selection.parts;}
+    const pass=sourcingPass(state,sourceAttempt),cad=state.draft?.value?.cadPlan||state.lastDraft?.cadPlan;
+    await sourceParts(parts,state.sources,env,send,signal,progress,cad,{...pass,billSelection:ctx.intake&&!drafted?state.selection:null});
+    if(!drafted){
+     await checkedSelection(state,sourceAttempt);parts=state.selection.parts;
+     if(parts.some(p=>state.sources[partIdentity(p)]?.pendingCadResearch))await sourceParts(parts,state.sources,env,send,signal,progress,cad,pass);
+    }
     await reconstructParts(parts,state.sources,env,send,signal,progress,state.draft?.value?.cadPlan||state.lastDraft?.cadPlan);
    }
   }
   let directSelection=null,directHandoff=null;
   if(!workflow&&ctx.intake){
    const direct={selection:await selectParts(ctx,env,send,signal),sources:{}};
-   await sourceParts(direct.selection.parts,direct.sources,env,send,signal,progress,undefined,sourcingPass(direct,1));
+   const pass=sourcingPass(direct,1);
+   await sourceParts(direct.selection.parts,direct.sources,env,send,signal,progress,undefined,{...pass,billSelection:direct.selection});
    await checkedSelection(direct,1);directSelection=direct.selection;directHandoff=direct.bomHandoff;
+   if(directSelection.parts.some(p=>direct.sources[partIdentity(p)]?.pendingCadResearch))await sourceParts(directSelection.parts,direct.sources,env,send,signal,progress,undefined,pass);
   }
   const initialSelection=state?.selection||directSelection;
   if(directSelection)ctx.selectedModels=directSelection.parts.map(({name,model,spec,kind})=>({name,model,spec,kind}));

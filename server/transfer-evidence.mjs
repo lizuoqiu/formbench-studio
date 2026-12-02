@@ -78,14 +78,20 @@ export async function completeTransferReview(selection,intake,cache,env,send,sig
   const link=selection.moduleEvidence.review.wirelessChecks?.find(c=>c.linkId===route.routeId+'/'+t.id&&c.medium==='wireless');
   if(!link)continue;
   const p=selection.parts[link.boardPartIndex],r=cache[partIdentity(p)];
-  if(!p||!r?.productUrl||r.productIdentityCheck?.status!=='matched')continue;
+  if(!p)continue;
+  const core=selection.modulePlan?.coreParts?.find(c=>c.partIndex===link.boardPartIndex);
+  const verifiedOrder=selection.moduleEvidence.sources.find(s=>s.partIndex===link.boardPartIndex&&s.status==='verified'&&
+   s.reading?.decision==='supported'&&s.reading.identity?.some(row=>row.sourceUrl===core?.orderSourceUrl&&row.sourceSha256));
+  const marketOrder=r?.productIdentityCheck?.status==='matched'?r.productUrl:'';
+  const orderSourceUrl=verifiedOrder?core.orderSourceUrl:r?.orderingDocument?.url||marketOrder;
+  if(!orderSourceUrl)continue;
   for(const ref of [...t.evidence||[],...t.wirelessEvidence||[]]){
    const key=transferReferenceKey(route.routeId,t,ref);
    if(seen.has(key)||!first.some(c=>c.key===key&&c.status==='insufficient'))continue;
    seen.add(key);
-   const receipt=await reader({model:p.model,orderIdentity:p.selectedIdentity||r.productIdentityCheck.documentIdentity,
-    sourceUrl:ref.sourceUrl,orderSourceUrl:r.productUrl,requiredInterface:ref.interfaceQuote,interfaceQuote:ref.interfaceQuote,
-    projectWork:'核对该技术页所述接口与订货版本是否对应。仅核对原文的硬件能力，真实传输、终端和软件送达由整机另行验证。'},new Set([ref.sourceUrl,r.productUrl]));
+   const receipt=await reader({model:p.model,orderIdentity:p.selectedIdentity||verifiedOrder?.documentIdentity||r?.orderingDocument?.identity||r?.productIdentityCheck?.documentIdentity,
+    sourceUrl:ref.sourceUrl,orderSourceUrl,requiredInterface:ref.interfaceQuote,interfaceQuote:ref.interfaceQuote,
+    projectWork:'核对该技术页所述接口与订货版本是否对应。仅核对原文的硬件能力，真实传输、终端和软件送达由整机另行验证。'},new Set([ref.sourceUrl,orderSourceUrl]));
    if(receipt.status==='verified'&&receipt.documentIdentity?.orderCode&&receipt.reading?.decision==='supported')
     additional.push({...receipt,partIndex:link.boardPartIndex,model:p.model});
   }

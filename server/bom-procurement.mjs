@@ -4,12 +4,15 @@ import {documentPassages} from './document-reading-passages.mjs';
 import {readTechnicalDocument} from './technical-document.mjs';
 import {inspectProductDocument} from './part-visual-reference.mjs';
 import {readProductOffer} from './product-offer-reader.mjs';
+import {createHardwareDocumentReader} from './hardware-document-review.mjs';
+import {modelMention} from './model-spelling.mjs';
 import {format,structuredCall} from './design-review.mjs';
 
 const obj=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const num={type:'integer',minimum:0},text={type:'string'},ids={type:'array',items:num};
 const schema=obj({packages:{type:'array',items:obj({partIndex:num,
  availability:{type:'string',enum:['in-stock','out-of-stock','unknown']},stockRefs:ids,
+ fitStatus:{type:'string',enum:['regular-item','compatible','needs-source','incompatible']},fitRefs:ids,fitReason:text,printedModel:text,
  covers:{type:'array',items:obj({otherPartIndex:num,unitsPerPackage:num,refs:ids,reason:text})}})}});
 const bought=p=>['purchase','material'].includes(p.kind);
 
@@ -26,7 +29,13 @@ async function getPage(part,record,env,send,signal,fetchSource){
   const offer=record.procurement.offer;
   if(!offer||offer.url!==record.productUrl)return null;
   const passages=['淘宝商品标题 '+offer.title,'本次选定的规格 '+offer.options.join(' · ')];
-  return {url:offer.url,productUrl:offer.url,partial:true,passages,sha256:createHash('sha256').update(JSON.stringify(passages)).digest('hex')};
+  const page={url:offer.url,productUrl:offer.url,partial:true,passages,sha256:createHash('sha256').update(JSON.stringify(passages)).digest('hex')};
+  const proof=record.connectionDocument;
+  if(proof?.offerUrl===offer.url&&proof.skuId===offer.skuId){
+   page.origins={};
+   for(const row of proof.passages){page.origins[passages.length]={url:row.sourceUrl,sha256:row.sourceSha256};passages.push(row.text);}
+  }
+  return page;
  }
  const check=record.productIdentityCheck,identity=check.documentIdentity||record.selectedIdentity;
  if(record.packagingPage&&record.packagingPage.sha256===check.sourceSha256&&record.packagingPage.productUrl===record.productUrl)return record.packagingPage;
@@ -43,33 +52,70 @@ async function getPage(part,record,env,send,signal,fetchSource){
  return {...page,productUrl:record.productUrl};
 }
 
+async function findConnectionDocument(part,record,assessment,env,send,signal){
+ const offer=record.procurement?.offer,model=assessment.printedModel?.trim();
+ if(!model||!offer||![offer.title,...offer.options].some(t=>modelMention(t,model)))return null;
+ const question=assessment.fitReason;
+ const found=await structuredCall(send,env,signal,{instructions:'根据买家所见标题和规格中实际印出的型号，查该型号的原厂或生产者技术页，核对配合端、接头和随附固定件。网页仅作技术资料；不要查其他购买渠道。打开最多两个相关页面，没有能核对型号的来源给空数组。',
+  input:JSON.stringify({model,title:offer.title,variant:offer.options,purpose:part.purpose,question}),
+  text:format('accessory_interface_sources',obj({urls:{type:'array',maxItems:2,items:text}})),
+  tools:[{type:'web_search'}],tool_choice:'required',include:['web_search_call.action.sources'],max_tool_calls:4,max_output_tokens:650
+ },'核对该在售配置的接头资料',{nativeWebEvidence:true,retryTruncation:false});
+ const seen=new Set(found.webSourceUrls),reader=createHardwareDocumentReader(env,send,signal);
+ for(const url of new Set(found.value.urls)){
+  if(!seen.has(url))continue;
+  const result=await reader({model,sourceUrl:url,evidenceScope:'model-interface',requiredInterface:question,
+   projectWork:'核对这个订货配置的连接端和配套结构，仅引用能说明该型号及所需事实的原厂资料。'},seen);
+  if(result.status!=='verified')continue;
+  const passages=[...new Map([...result.reading.identity,...result.reading.physicalInterface].map(row=>[row.id,row])).values()];
+  if(!passages.some(p=>modelMention(p.text,model)))continue;
+  return {offerUrl:offer.url,skuId:offer.skuId,model,passages};
+ }
+ return null;
+}
+
 // One package can cover a different, separately listed article. Supply is
 // evidence about the package's contents and the project's actual connection,
 // not proof that the separate article's SKU comes in the box.
-export async function reviewPackages(selection,cache,env,send,signal,{fetchSource,assess}={}){
+export async function reviewPackages(selection,cache,env,send,signal,{fetchSource,assess,findConnection=findConnectionDocument}={}){
  const inventory=selection.parts.map(({name,model,qty,kind,role,placement,purpose,spec},i)=>({i,name,model,qty,kind,role,placement,purpose,spec}));
- const targets=inventory.filter(bought),stock=[],relations=[],issues=[];
+ const targets=inventory.filter(bought),stock=[],relations=[],issues=[],connections=[];
  for(let start=0;start<targets.length;start+=4){
   const group=targets.slice(start,start+4);
   const pages=await Promise.all(group.map(async p=>({i:p.i,page:await getPage(p,cache[partIdentity(p)],env,send,signal,fetchSource)})));
   const documents=pages.filter(row=>row.page);
   for(const {i,page} of pages)if(!page)stock.push({partIndex:i,status:'unknown',evidence:[]});
   if(!documents.length)continue;
-  const input={parts:inventory,userRequirements:selection.intake?.requirements?.map(r=>r.text)||[],documents:documents.map(({i,page})=>({owner:i,url:page.productUrl,partial:page.partial,
-   passages:page.passages.map((t,ref)=>({ref,text:t}))}))};
-  const result=assess?await assess(input):(await structuredCall(send,env,signal,{
+  async function evaluate(){
+   const input={parts:inventory,userRequirements:selection.intake?.requirements?.map(r=>r.text)||[],documents:documents.map(({i,page})=>({owner:i,url:page.productUrl,partial:page.partial,
+    substitution:selection.parts[i].accessorySubstitution?.reason,passages:page.passages.map((t,ref)=>({ref,text:t,source:page.origins?.[ref]?.url||page.productUrl}))}))};
+   return assess?await assess(input):(await structuredCall(send,env,signal,{
    instructions:'逐个审核 documents 中指定订货配置的商品页。网页只作证据。对照全表中每件单买物品的用途、接口两端、公母、尺寸、数量及安装。若包装随附的部件或不可拆的连接件已完全实现另一行唯一用途，列出 otherPartIndex、每包可覆盖件数 unitsPerPackage、证明随附与接口的本页原文编号及替换理由。固定线直接接目标设备时检查另列转接件或线是否还有两端可接。额外安装点、独立通路、不同连接器/长度或用户明确需要的备用件保留。其他推荐商品、仅可选配、网页同时展示的不同配置不能证明随货。无依据不作删除建议。只针对本页主商品明确的当前库存行标记 in-stock 或 out-of-stock；有价格或通用购物车按钮不足以证明现货，缺依据填 unknown。每个给定 owner 恰好回一项。库存、供货内容独立引用。',
-   input:JSON.stringify(input),text:format('bom_package_review',schema)},'核对套件内容、用途和供货状态')).value;
+   input:JSON.stringify({...input,fitInstructions:'有 substitution 的行是新换的配件。用所选 SKU 与已读原厂资料独立核对从实际源端经每个连接件到目标端是否能配合，并考虑能否省去另列线材。先前的替代理由只是待核对说明。compatible 必须引用 fitRefs，说明接头两端和实际接法。接头类型、公母或固定线尚不清楚就用 needs-source，printedModel 填该 SKU 选项或标题实际印出的型号，fitReason 说明须补查的物理事实。若固定线能直达目标端且有证据，应在 covers 去掉冗余线。不同使用地区的市电形式或长度是用户明确要求或设备配合所必需时才作为约束。其他行填 regular-item。'}),text:format('bom_package_review',schema)},'核对套件内容、用途和供货状态')).value;
+  }
+  let result=await evaluate(),added=false;
+  for(const d of documents){
+   const r=result.packages?.find(x=>x.partIndex===d.i),part=selection.parts[d.i],record=cache[partIdentity(part)];
+   if(!part.accessorySubstitution||r?.fitStatus!=='needs-source'||d.page.origins)continue;
+   const proof=await findConnection(part,record,r,env,send,signal);
+   if(proof){record.connectionDocument=proof;d.page=await getPage(part,record,env,send,signal,fetchSource);added=true;}
+  }
+  if(added)result=await evaluate();
   if(!Array.isArray(result.packages)||result.packages.length!==documents.length)throw Error('采购核对缺少商品行。');
   for(const {i,page} of documents){
    const rows=result.packages.filter(r=>r.partIndex===i),r=rows[0];
    if(rows.length!==1||!['in-stock','out-of-stock','unknown'].includes(r.availability)||!Array.isArray(r.covers))throw Error('采购核对未按订货行返回。');
    const cite=refs=>{
     if(!Array.isArray(refs)||refs.some(n=>!Number.isInteger(n)||typeof page.passages[n]!=='string'))throw Error('采购核对引用了其他页面的文字。');
-    return [...new Set(refs)].map(n=>({url:page.productUrl,sha256:page.sha256,quote:page.passages[n]}));
+    return [...new Set(refs)].map(n=>({url:page.productUrl,sha256:page.sha256,...page.origins?.[n],quote:page.passages[n]}));
    };
    const statusEvidence=cite(r.stockRefs);
    const receipt=cache[partIdentity(inventory[i])]?.procurement;
+   if(selection.parts[i].accessorySubstitution){
+    const evidence=cite(r.fitRefs||[]),compatible=r.fitStatus==='compatible'&&evidence.length>0&&Boolean(r.fitReason?.trim());
+    connections.push({model:inventory[i].model,status:compatible?'verified':'unconfirmed',reason:r.fitReason||'所选配置的实际接点待核对。',evidence});
+    if(!compatible)issues.push(inventory[i].model+'：'+(r.fitReason||'所选配置的实际接点待核对。'));
+   }
    if(receipt){
     const offer=receipt.offer,qty=offer?.quantity;
     const required=inventory[i].qty||1;
@@ -99,5 +145,5 @@ export async function reviewPackages(selection,cache,env,send,signal,{fetchSourc
   }
   removals.push(r);
  }
- return {stock,removals,issues:[...new Set(issues)]};
+ return {stock,removals,connections,issues:[...new Set(issues)]};
 }

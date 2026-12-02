@@ -1,7 +1,7 @@
 import {existsSync} from 'node:fs';
 import {catalogMessages,searchUrl,taobaoDetailUrl} from './taobao-catalog.mjs';
 import {containsOrderCode} from './documented-part-identity.mjs';
-import {openBuyerWindow,readBuyerPage} from './taobao-chrome.mjs';
+import {openBuyerWindow,readBuyerPage,readBuyerVariants} from './taobao-chrome.mjs';
 import {track} from './run-events.mjs';
 
 const manual=new Set(['login-required','verification-required','browser-attention-required']);
@@ -9,7 +9,7 @@ const gated=new Set([...manual,'browser-unavailable','browser-permission-require
 export function createBuyerLookup({open=openBuyerWindow,read=readBuyerPage}={}){
  let queue=Promise.resolve();
  let waitingWindow;
- async function lookup(query,env,signal,{details=true,orderCode='',detailLinks}={}){
+ async function lookup(query,env,signal,{details=true,orderCode='',detailLinks,variantQuery}={}){
   const url=searchUrl(query);
   const result=(status,fields={})=>({channel:'taobao',scope:'buyer-web',status,reason:catalogMessages[status],searchUrl:url,candidates:[],...fields});
   let window;
@@ -46,6 +46,17 @@ export function createBuyerLookup({open=openBuyerWindow,read=readBuyerPage}={}){
      if(detail.status==='listed'&&detail.variant?.skuId&&verifiedUrl&&new URL(verifiedUrl).searchParams.get('id')===item.itemId){
       item.url=detail.url;item.title=detail.title;item.variants=[detail.variant];
       item.variantStatus='listed';
+     }
+     if(variantQuery&&verifiedUrl&&new URL(verifiedUrl).searchParams.get('id')===item.itemId&&['listed','unconfirmed'].includes(detail.status)){
+      const extra=await readBuyerVariants(window,detail,variantQuery,signal);
+      if(extra.variants.length){
+       item.title=detail.title;item.variants=[...new Map([...item.variants,...extra.variants].map(v=>[v.skuId,v])).values()];
+       item.variantStatus='listed';track(env,'taobao.variants',{stage:'detail',count:extra.variants.length});
+      }
+      if(gated.has(extra.status)){
+       if(manual.has(extra.status))waitingWindow={window,url:item.url};
+       statuses.push(extra.status);break;
+      }
      }
      statuses.push(item.variantStatus);
      if(gated.has(detail.status)){

@@ -13,6 +13,20 @@ import {partIdentity} from '../part-records.js';
 import {zipSync,strToU8} from 'fflate';
 import {hardwarePolicyGuide} from './modeling-guide.mjs';
 
+test('BOM uses the independently verified ordering model and still requests its geometry in the CAD stage',async()=>{
+ const part={name:'采集板',model:'Acme Reader R4',kind:'purchase',role:'internal',placement:'mounted',qty:1};
+ const source={model:part.model,status:'verified',sourceUrl:'https://vendor.example/r4',sourceSha256:'f'.repeat(64),
+  interfaceQuote:'Sensor output pin',documentIdentity:{manufacturer:'Acme',orderCode:'R4'},reading:{decision:'supported',physicalInterface:[{text:'Sensor output pin'}]}};
+ const cache={},deps={market:'taobao',ordinaryLookups:{},lookupMarket:async()=>({status:'buyer-empty',scope:'buyer-web',reason:'无对应规格',candidates:[]})};
+ const run=opts=>sourceParts([part],cache,{},null,new AbortController().signal,undefined,undefined,{...deps,...opts});
+ const [before]=await run({billSelection:{moduleEvidence:{sources:[source]}},research:()=>assert.fail('BOM already has the reviewed interface')});
+ assert.equal(before.sourceUrl,source.sourceUrl);assert.equal(before.billEvidenceHash,source.sourceSha256);
+ assert.equal(before.pendingCadResearch,true);assert.equal(before.procurement.status,'buyer-empty');
+ let searches=0;
+ const [after]=await run({research:async()=>{searches++;return {model:part.model,sourceUrl:'',identityStatus:'matched',extentMm:[8,12,3]};}});
+ assert.equal(searches,1);assert.equal(after.pendingCadResearch,undefined);assert.equal(after.sourceUrl,source.sourceUrl);assert.deepEqual(after.extentMm,[8,12,3]);
+});
+
 test('a BOM can undergo sourcing acceptance before the assembly has dimensions',()=>{
   const part={model:'Test D1',kind:'purchase'},url='https://vendor.example/d1';
   const cache={[partIdentity(part)]:{model:part.model,kind:part.kind,productUrl:url,productIdentityCheck:{status:'matched'},

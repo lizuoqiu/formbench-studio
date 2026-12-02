@@ -42,7 +42,7 @@ func pageKey(_ raw: String) -> String? {
     guard let value = u.queryItems?.first(where: { $0.name == param })?.value else { return nil }
     return (u.host ?? "") + "/" + value
 }
-func snapshot(url: String, title: String) -> [String: Any] {
+func snapshot(url: String, title: String, selectGroup: Int? = nil, selectLabel: String = "") -> [String: Any] {
     guard AXIsProcessTrusted() else { return ["status": "browser-permission-required"] }
     guard let proc = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").first,
           let key = pageKey(url) else { return ["status": "loading"] }
@@ -56,10 +56,13 @@ func snapshot(url: String, title: String) -> [String: Any] {
         return ["status": "browser-attention-required"]
     }
     guard !title.isEmpty else { return ["status": "loading"] }
+    let matchedWindows = windows.filter { string($0,"AXTitle").contains(title) }
+    if selectGroup != nil && matchedWindows.count != 1 { return ["pressed":false] }
     let search = key.hasPrefix("s.taobao.com/")
     var links = [[String: String]](), groups = [[String: Any]]()
     var docURL = "", stock = "", price = "", message = "", visited = 0
     var hasPanel = false, hasResults = false, displayedPrices = Set<String>()
+    var pressTargets = [AXUIElement]()
     func collect(_ node: AXUIElement, _ depth: Int, _ inside: Bool, _ panel: Bool, _ results: Bool, _ offerColumn: Bool) {
         guard depth < 44, visited < 4800 else { return }
         visited += 1
@@ -100,10 +103,13 @@ func snapshot(url: String, title: String) -> [String: Any] {
                     guard d < 8 else { return }
                     let names = classNames(n)
                     if names.contains("valueItem") {
-                        let text = values(n).joined(separator:" ").trimmingCharacters(in:.whitespacesAndNewlines)
+                        let labels = values(n)
+                        let captions = labels.filter { !$0.hasPrefix("/") || $0.range(of:"\\.(jpg|png|webp)(?:_|$)",options:.regularExpression) == nil }
+                        let text = (captions.isEmpty ? labels : captions).joined(separator:" ").trimmingCharacters(in:.whitespacesAndNewlines)
                         if !text.isEmpty {
                             options.append(text)
                             if names.contains("isSelected") || attribute(n,"AXSelected") as? Bool == true { selected.append(text) }
+                            else if selectGroup == groups.count && selectLabel == text && attribute(n,"AXEnabled") as? Bool != false { pressTargets.append(n) }
                         }
                         return
                     }
@@ -129,9 +135,13 @@ func snapshot(url: String, title: String) -> [String: Any] {
         }
         for c in nested { collect(c,depth+1,onPage,inPanel,inResults,inOfferColumn) }
     }
-    for w in windows where string(w,"AXTitle").contains(title) {
+    for w in matchedWindows {
         collect(w,0,false,false,false,false)
         if !docURL.isEmpty { break }
+    }
+    if selectGroup != nil {
+        guard message.isEmpty, !search, hasPanel, pressTargets.count == 1 else { return ["pressed":false] }
+        return ["pressed":AXUIElementPerformAction(pressTargets[0],kAXPressAction as CFString) == .success]
     }
     if price.isEmpty && hasPanel && displayedPrices.count == 1 { price = displayedPrices.first ?? "" }
     return ["pageUrl":docURL, "title":title, "links":links, "groups":groups,
@@ -139,6 +149,6 @@ func snapshot(url: String, title: String) -> [String: Any] {
 }
 
 let args = CommandLine.arguments
-if args.count == 3, let data = try? JSONSerialization.data(withJSONObject: snapshot(url:args[1],title:args[2])) {
+if (args.count == 3 || args.count == 5), let data = try? JSONSerialization.data(withJSONObject: snapshot(url:args[1],title:args[2],selectGroup:args.count == 5 ? Int(args[3]) : nil,selectLabel:args.count == 5 ? args[4] : "")) {
     print(String(decoding:data,as:UTF8.self))
 }

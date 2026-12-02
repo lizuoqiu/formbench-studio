@@ -9,8 +9,9 @@ const string={type:'string'};
 function readingSchema(documents,orderingIndex){
  const anchor=doc=>({anyOf:[{type:'integer',minimum:doc.passages[0].choice,maximum:doc.passages.at(-1).choice},{type:'null'}]});
  const refs={type:'array',items:{type:'integer',minimum:1,maximum:documents.at(-1).passages.at(-1).choice},maxItems:6};
- return {type:'object',additionalProperties:false,required:['decision','reason','manufacturer','orderingAnchor','technicalAnchor','identityRefs','interfaceRefs'],
+ return {type:'object',additionalProperties:false,required:['decision','missingEvidence','reason','manufacturer','orderingAnchor','technicalAnchor','identityRefs','interfaceRefs'],
   properties:{decision:{type:'string',enum:['supported','conflict','insufficient']},reason:string,manufacturer:string,
+   missingEvidence:{type:'string',enum:['none','ordering','technical','both'],description:'insufficient 时缺的是订货配置/随货关系、技术接口或两者。读到相关文字仍可能不足。其余结论填 none。'},
    orderingAnchor:anchor(documents[orderingIndex]),technicalAnchor:anchor(documents[0]),identityRefs:refs,interfaceRefs:refs}};
 }
 const clean=s=>typeof s==='string'?s.trim():'';
@@ -86,6 +87,7 @@ export function createHardwareDocumentReader(env,send,signal,{fetchSource,assess
   }
   const iface=evidenceRows(v.interfaceRefs,v.technicalAnchor,technical);
   const evidence={skill:guide.skill,decision:v.decision,reason:clean(v.reason).slice(0,1200),
+   ...(v.decision==='insufficient'&&['ordering','technical','both'].includes(v.missingEvidence)?{missingEvidence:v.missingEvidence}:{}),
    ...(claim.evidenceScope?{scope:claim.evidenceScope}:{}),identity:id||[],physicalInterface:iface||[],documents:docs.map(({document,observedUrl:url,sha256,partial,totalPassages})=>({document,url,sha256,partial,totalPassages})),
    ...(!assess?{reviewer:responseProvenance(result)}:{})};
   let receipt;

@@ -39,6 +39,22 @@ test('an alternate page with no evidence for the ordered revision cannot clear t
  assert.equal(result.status,'unverified');assert.match(result.detail,/Only V2/);
 });
 
+test('a readable sales page that names the base model but omits the ordered configuration is replaced as an ordering source',async()=>{
+ const original={...claim,requiredInterface:'Raw sensor samples'};
+ const read=async c=>{
+  assert.equal(c.sourceUrl,manual);
+  if(c.orderSourceUrl===alternative)return {status:'verified',sourceUrl:manual};
+  return {status:'unverified',reason:'document-review-insufficient',reading:{missingEvidence:'ordering',
+   identity:[{sourceUrl:merchant}],physicalInterface:[{sourceUrl:manual}],reason:'The catalog names the family without specifying this kit.'}};
+ };
+ const send=async(_url,opts)=>{
+  const input=JSON.parse(JSON.parse(opts.body).input);assert.equal(input.failedUrl,merchant);
+  assert.match(input.missing,/订货/);return packet();
+ };
+ const output=await recoverSelectionDocument(read,env,send,signal)(original,[manual,merchant]);
+ assert.equal(output.status,'verified');assert.equal(output.replacedDocument.role,'ordering');
+});
+
 test('a confirmed ordering identity with a missing interface parameter gets a new manual and keeps the first guide',async()=>{
  const original={...claim,requiredInterface:'The sample clock supports 40 kHz.'};
  const shortfall={reason:'document-review-insufficient',detail:'The guide omits clock rates.',

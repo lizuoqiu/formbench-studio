@@ -115,7 +115,7 @@ test('one ordered module can prove two physical duties from separate manuals; an
  const route={id:'wireless',implementation:item,additionalInterfaces:[radio],implementationEvidence:{
   status:'project-hardware',sourceUrl:tech,sourceSha256:'a'.repeat(64),interfaceQuote:signalQuote,
   additionalInterfaces:[{sourceUrl:second,sourceSha256:'b'.repeat(64),interfaceQuote:secondQuote}]}};
- const plan=scope({...product,model:'Gauge kit, code G2',orderIdentity:{manufacturer:maker,orderCode:'G2',productName:model}});
+ const plan=scope({...product,model:maker+' '+model+' (with headers), code G2',orderIdentity:{manufacturer:maker,orderCode:'G2',productName:model+' (with headers)'}});
  plan.modulePlan.coreParts[0].orderSourceUrl=order;
  const ctx={intake:{routes:[route],requirements:[req]}},calls=[],verifiedSources=new Map();let radioOK=false;
  const readDocument=async (claim,observed)=>{

@@ -23,6 +23,21 @@ function result(value,urls=[]){
   {type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
 }
 
+test('a service restart after design selection reuses the saved proposal and observed URLs, then reviews the module',async()=>{
+ const selectionDraft={},calls=[];
+ const send=async(_url,opts)=>{
+  const stage=JSON.parse(opts.body).text.format.name;calls.push(stage);
+  if(stage==='part_selection')return result(plan(device('Position module B2')),[docUrl]);
+  assert.equal(stage,'part_selection_review');
+  return result({verdict:'accept',reason:'The programmable board exposes the required raw signal.',partIndices:[0]});
+ };
+ const fetchSource=async url=>({url,bytes:Buffer.from('<main><h1>Position module B2</h1><p>'+official+'</p></main>')});
+ await assert.rejects(selectParts(ctx,env,send,signal,{selectionDraft,onDraft:async()=>{throw Error('test restart');}}),/test restart/);
+ const selected=await selectParts(ctx,env,send,signal,{selectionDraft:structuredClone(selectionDraft),fetchSource});
+ assert.deepEqual(calls,['part_selection','part_selection_review']);
+ assert.equal(selected.moduleEvidence.sources[0].sourceUrl,docUrl);
+});
+
 test('independent selection review can reject even a documented open product and accept one programmable packaged module',async()=>{
  const readPage=async url=>{
    const product=url.endsWith('/integration')?'Alert appliance A1':'Position module B2';

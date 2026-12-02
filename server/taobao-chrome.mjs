@@ -62,13 +62,14 @@ export function classifyBuyerPage(snapshot,requested){
  const skuId=url&&new URL(url).searchParams.get('skuId'),wanted=new URL(requested).searchParams.get('skuId');
  const title=snapshot.title.replace(/\s*[-－_]\s*淘宝网?\s*$/,'').trim();
  const groups=snapshot.groups||[];
- if(!skuId||wanted&&skuId!==wanted||!title||!groups.length||groups.some(g=>g.selected?.length!==1||!g.options?.includes(g.selected[0])))return {status:'unconfirmed'};
+ const visible={title,url,groups};
+ if(!skuId||wanted&&skuId!==wanted||!title||!groups.length||groups.some(g=>g.selected?.length!==1||!g.options?.includes(g.selected[0])))return {status:'unconfirmed',...visible};
  const stockText=String(snapshot.stock||'').trim().slice(0,80);
  const amount=stockText.match(/(?:剩余|仅剩|库存)\s*(\d+)\s*(?:件|个|套)?(?:$|\s)/u);
  const quantity=amount?.[1];
  const stock=quantity!==undefined?(Number(quantity)>0?'in-stock':'out-of-stock'):
    /^(?:缺货|无货|暂时无货|已售罄|售罄)$/.test(stockText)?'out-of-stock':/^(?:有货|现货)$/.test(stockText)?'in-stock':'unknown';
- return {status:'listed',title,url,variant:{skuId,options:groups.map(g=>g.selected[0]),stock,stockText,
+ return {status:'listed',...visible,variant:{skuId,options:groups.map(g=>g.selected[0]),stock,stockText,
    ...(quantity===undefined?{}:{quantity}),priceText:String(snapshot.price||'').trim().slice(0,100)}};
 }
 // A search or product read never clicks a buying control and only reloads its own tab.
@@ -88,8 +89,49 @@ export async function openBuyerWindow(signal){
    const {stdout}=await execute(bin,[url,location.title],{signal,timeout:12000,maxBuffer:256000});
    return classifyBuyerPage(JSON.parse(stdout),url);
   },
+  async selectOption(url,group,label,signal){
+   const location=await windowCommand('location',handle,'',signal);
+   if(location?.closed||locationStatus(location.url,url)!=='page')return false;
+   const {stdout}=await execute(bin,[url,location.title,String(group),label],{signal,timeout:12000,maxBuffer:256000});
+   return JSON.parse(stdout).pressed===true;
+  },
   close:()=>windowCommand('close',handle)
  };
+}
+
+// Only visible product-option chips are eligible. Each alternative needs a
+// fresh item URL, selected option in every group, and its own stock reading.
+export async function readBuyerVariants(window,page,query,signal,pause=delay){
+ if(!window.selectOption||!page.groups?.length||!taobaoDetailUrl(page.url))return {variants:[]};
+ const base=new URL(taobaoDetailUrl(page.url));base.searchParams.delete('skuId');
+ const terms=String(query).normalize('NFKC').toLowerCase().match(/[a-z0-9-]{2,}|[\p{Script=Han}]{2,}/gu)||[];
+ const score=label=>{
+  const value=label.normalize('NFKC').toLowerCase();
+  return terms.reduce((sum,t)=>sum+(value.includes(t)?t.length:0),0);
+ };
+ const groups=page.groups;
+ if(groups.some(g=>!g.options?.length))return {variants:[]};
+ const ranked=groups.map(g=>[...new Set(g.options)].sort((a,b)=>score(b)-score(a)||Number(g.selected.includes(b))-Number(g.selected.includes(a))));
+ const first=ranked.map(a=>a[0]),wanted=[first];
+ for(const [i,options] of ranked.entries())for(const alternative of options.slice(1,4)){
+  const choice=[...first];choice[i]=alternative;wanted.push(choice);
+ }
+ const found=[];let current=page;
+ for(const choice of wanted.filter(a=>page.status!=='listed'||a.some((v,i)=>v!==page.variant.options[i])).slice(0,3)){
+  for(const [i,label] of choice.entries()){
+   if(current.groups?.[i]?.selected?.includes(label))continue;
+   if(!current.groups?.[i]?.options?.includes(label)||!await window.selectOption(base.href,i,label,signal))break;
+   for(let poll=0;poll<5;poll++){
+    await pause(350,undefined,{signal});current=await window.sample(base.href,signal);
+    if(current.groups?.[i]?.selected?.includes(label)||!['listed','unconfirmed','loading'].includes(current.status))break;
+   }
+   if(!current.groups?.[i]?.selected?.includes(label))break;
+  }
+  if(!['listed','unconfirmed','loading'].includes(current.status))return {variants:found,status:current.status};
+  if(current.status==='listed'&&current.variant.options.length===choice.length&&choice.every((s,i)=>current.variant.options[i]===s)&&
+     !found.some(v=>v.skuId===current.variant.skuId))found.push(current.variant);
+ }
+ return {variants:found};
 }
 export async function readBuyerPage(window,url,signal,{pause=delay,notify=()=>{},polls=25}={}){
  const parsed=new URL(url);

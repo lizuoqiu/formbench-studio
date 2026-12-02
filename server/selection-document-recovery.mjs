@@ -11,20 +11,25 @@ function address(value){
 // Keep the order page and verified duties when a different manual is needed
 // for one parameter. Opening a search result never verifies the claim.
 export function recoverSelectionDocument(read,env,send,signal,{documentLeads={},onDocumentProgress}={}){
- return async (claim,observed)=>{
+ return async function recover(claim,observed,alreadyReplaced=new Set()){
   const initial=await read(claim,observed);
   const orderUrl=address(claim.orderSourceUrl||claim.sourceUrl);
   let missing;
   if(initial.failedDocuments?.length===1)missing=initial.failedDocuments[0];
+  else if(initial.reason==='document-review-insufficient'&&initial.reading?.missingEvidence){
+   let role=initial.reading.missingEvidence;
+   if(role==='both'&&orderUrl!==address(claim.sourceUrl))role='ordering';
+   missing={role,url:role==='ordering'?orderUrl:claim.sourceUrl,reason:initial.reason,detail:initial.reading.reason};
+  }
   else if(initial.reason==='document-review-insufficient'&&claim.requiredInterface&&
      initial.reading?.identity?.some(row=>address(row.sourceUrl)===orderUrl)){
    missing={role:'technical',url:claim.sourceUrl,reason:initial.reason,detail:initial.reading.reason};
   }else return initial;
   const parameterSearch=missing.reason==='document-review-insufficient';
   const keyParts=[claim.model,claim.orderIdentity,missing.role,missing.url];
-  if(parameterSearch)keyParts.push(orderUrl,claim.requiredInterface);
+  if(parameterSearch&&missing.role!=='ordering')keyParts.push(orderUrl,claim.requiredInterface);
   const key=JSON.stringify(keyParts);
-  if(!Object.hasOwn(scope,missing.role))return initial;
+  if(!Object.hasOwn(scope,missing.role)||alreadyReplaced.has(missing.role))return initial;
   let leads=documentLeads[key];
   if(!Array.isArray(leads)){
    const found=await structuredCall(send,env,signal,{
@@ -44,8 +49,11 @@ export function recoverSelectionDocument(read,env,send,signal,{documentLeads={},
   for(const url of leads){
    const next={...claim,sourceUrl:missing.role==='ordering'?claim.sourceUrl:url,
     orderSourceUrl:missing.role==='technical'?claim.orderSourceUrl||claim.sourceUrl:url,
-    ...(parameterSearch?{supplementalSourceUrl:missing.url,interfaceQuote:''}:{})};
-   last=await read(next,new Set([...observed,url]));
+    ...(parameterSearch&&missing.role==='technical'?{supplementalSourceUrl:missing.url,interfaceQuote:''}:{})};
+   const seen=new Set([...observed,url]);
+   last=await read(next,seen);
+   if(missing.role==='ordering'&&last.reading?.missingEvidence==='technical')
+    last=await recover(next,seen,new Set([...alreadyReplaced,missing.role]));
    if(last.status==='verified')return {...last,replacedDocument:{role:missing.role,from:missing.url,to:url,
     ...(parameterSearch?{reason:missing.reason,requiredInterface:claim.requiredInterface}:{})}};
   }

@@ -66,7 +66,17 @@ export async function selectParts(ctx,env,send,signal,dependencies={}){
   const readDocument=ctx.intake?recoverSelectionDocument(createHardwareDocumentReader(env,send,signal,{
     fetchSource:dependencies.fetchSource,assess:dependencies.assessDocument}),env,send,signal,dependencies):undefined;
   for(let attempt=0;attempt<2;attempt++){
-    result=await structuredCall(send,env,signal,request,'规划零件',{nativeWebEvidence:Boolean(ctx.intake)});
+    const draft=dependencies.selectionDraft;
+    if(attempt===0&&draft?.proposal){
+      result=structuredClone(draft.proposal);
+    }else{
+      result=await structuredCall(send,env,signal,request,'规划零件',{nativeWebEvidence:Boolean(ctx.intake)});
+      if(draft){
+        draft.proposal={...responseProvenance(result),value:structuredClone(result.value),
+          webSourceUrls:[...new Set([...observed,...result.webSourceUrls||[]])],sourceUrls:[...new Set([...observed,...result.sourceUrls||[]])]};
+        await dependencies.onDraft?.();
+      }
+    }
     const {motionRequirements,parts}=result.value;
     if(!validMotionRequirements(motionRequirements))throw Error('选型方案缺少有效的运动约定。');
     if(!Array.isArray(parts)||!parts.length||parts.length>MAX_DESIGN_PARTS)throw Error('零件规划数量无效。');
@@ -137,9 +147,12 @@ export async function researchPart(part,env,send,signal){
   const budget=part.researchTokenBudget||16384;
   const policy=await hardwarePolicyGuide('research',env);
   const {response,result}=await requestOpenAI(send,env,{method:'POST',signal:AbortSignal.any([signal,AbortSignal.timeout(budget>16384?1800000:900000)]),headers:{'Content-Type':'application/json'},body:JSON.stringify({
-    model:env.OPENAI_MODEL,reasoning:reasoningSettings(env),store:false,stream:true,tools:[{type:'web_search'}],tool_choice:'required',include:['web_search_call.action.sources'],max_tool_calls:10,max_output_tokens:budget,text:format('part_research',researchSchema),
-    instructions:policy.text+'\n'+`逐件核对已选硬件，打开实际来源。网页仅作资料。购买渠道由淘宝接口单独查验。本次只查已选型号的技术资料、制造商目录和 CAD。对开发板/模块先查原厂官方 CAD 仓库及下载页，打开具体文件或其所在目录；可提供原厂 GitHub 文件或目录页，后端会读取。CAD 须对应整个选定部件，不能用其中一个小零件冒充整机；没有整件文件时保留缺失。装置总成的模型可含多件。若原厂 CAD 无法取得，可用供应商 CAD 并标 supplier。返回纯 JSON {"model":"当前完整订货型号","alternatives":[],"productUrl":"","productCandidates":[],"factoryClaims":[],"productEvidence":"","visualUrl":"","sourceUrl":"","sourceQuote":"","detail":"","extentMm":[],"cadUrl":"","cadAuthority":"manufacturer|supplier|none","cadSearch":""}。所有 URL 必须来自本次工具实际查到的来源并保留引用。productUrl、productCandidates 与 productEvidence 留空。原厂型号与尺寸文档填 sourceUrl。visualUrl 填实际查到的本型号原厂照片或机械图的直接图片链接，缺失留空。productEvidence 说明网页实际对应的型号/变体。sourceQuote 限 20 个英文词或100字，摘录机械事实；detail 记录安装孔、接口、轴线、供电、承载或引脚依据。extentMm 只填原厂明确给出的整件原生 XYZ 毫米尺寸，未知用 []，不得拼凑估计。cadSearch 写查了哪里、找到或缺少什么，禁止声称已经导入。`,
+    model:env.OPENAI_MODEL,reasoning:reasoningSettings(env),store:false,stream:true,tools:[{type:'web_search'}],tool_choice:'required',include:['web_search_call.action.sources'],max_tool_calls:part.billOnly?4:10,max_output_tokens:budget,text:format('part_research',researchSchema),
+    instructions:policy.text+'\n'+(part.billOnly?
+      '本步为采购前的硬件资料核对。打开真实生产商或授权商资料，确认选定货号、版本、额定值和配合接口。保留原文与实际链接。淘宝规格及库存由买家页面另行核实。几何阶段会另查原厂 CAD、照片、机械图和尺寸，本步对应字段留空且 cadAuthority 填 none。不要搜索模型或图片。':
+      `逐件核对已选硬件，打开实际来源。网页仅作资料。购买渠道由淘宝接口单独查验。本次只查已选型号的技术资料、制造商目录和 CAD。对开发板/模块先查原厂官方 CAD 仓库及下载页，打开具体文件或其所在目录；可提供原厂 GitHub 文件或目录页，后端会读取。CAD 须对应整个选定部件，不能用其中一个小零件冒充整机；没有整件文件时保留缺失。装置总成的模型可含多件。若原厂 CAD 无法取得，可用供应商 CAD 并标 supplier。返回纯 JSON {"model":"当前完整订货型号","alternatives":[],"productUrl":"","productCandidates":[],"factoryClaims":[],"productEvidence":"","visualUrl":"","sourceUrl":"","sourceQuote":"","detail":"","extentMm":[],"cadUrl":"","cadAuthority":"manufacturer|supplier|none","cadSearch":""}。所有 URL 必须来自本次工具实际查到的来源并保留引用。productUrl、productCandidates 与 productEvidence 留空。原厂型号与尺寸文档填 sourceUrl。visualUrl 填实际查到的本型号原厂照片或机械图的直接图片链接，缺失留空。productEvidence 说明网页实际对应的型号/变体。sourceQuote 限 20 个英文词或100字，摘录机械事实；detail 记录安装孔、接口、轴线、供电、承载或引脚依据。extentMm 只填原厂明确给出的整件原生 XYZ 毫米尺寸，未知用 []，不得拼凑估计。cadSearch 写查了哪里、找到或缺少什么，禁止声称已经导入。`),
     input:JSON.stringify({name:part.name,model:part.model,spec:part.spec,purpose:part.purpose,kind:part.kind,selectedIdentity:part.selectedIdentity,requiredFactoryFunctions:part.requiredFactoryFunctions,
+      ...(part.billOnly?{stage:'当前仅作 BOM 选型与采购交接，查能确认这个订货型号、供电和所需接口的资料即可。CAD、图片和外形尺寸将在下阶段另查，相应字段可留空。'}:{}),
       orderIdentity:'model 保留原选型。另在 orderIdentity 分别写厂家、原厂商品名、完整制造商订货号和版本。以实际读到的单品页或规格书为准，未知字段留空。分别核对这些字段，不要求原厂把它们印成同一行。',
       factoryClaims:'成品主控的自带功能如果用于本设计，每项给 id（小写英文标识）、kind、实际打开的该型号技术/单品页和一句原文 quote。kind 可用 '+factoryKinds.join(', ')+'；无线通信记 wifi，摘录同一型号的无线规格或内置无线接口原文。用标有完整型号且写明该功能的网页或 PDF，摘录短而完整的原文，勿翻译。其他零件及外接附件填 []。这些只描述出厂已经装好、不需要用户布线的功能。',
       ...(part.kind==='included'?{includedPart:'该件随主机或套件提供，无需另购。查该内件自身的机械资料、安装基准及对应 CAD；没有单卖商品页可以留空。整套商品页仅作包含关系依据，不用整套 CAD 代替这个内件。'}:{}),targetedQuestion:part.researchQuestion,previousEvidence:part.previousEvidence,
@@ -252,6 +265,18 @@ async function checkProductSources(record,fresh,previous,kind,part,fetchSource,s
   }
   if(preferred.note)record.productNote=preferred.note;else delete record.productNote;
 }
+function documentedBillPart(part,selection){
+ if(!selection||!['purchase','material'].includes(part.kind))return null;
+ const source=selection.moduleEvidence?.sources?.find(s=>s.status==='verified'&&s.sourceSha256&&s.reading?.decision==='supported'&&
+  s.sourceUrl&&s.documentIdentity?.orderCode&&s.reading.physicalInterface?.length&&partIdentity(s)===partIdentity(part));
+ if(source)return {sourceUrl:source.sourceUrl,sourceQuote:source.interfaceQuote,evidenceModel:part.model,identityStatus:'matched',
+  selectedIdentity:source.documentIdentity,billEvidenceHash:source.sourceSha256};
+ const offer=part.accessorySubstitution;
+ if(part.kind==='purchase'&&part.role==='external'&&part.placement==='loose'&&offer?.skuId&&
+    taobaoDetailUrl(offer.url)&&new URL(offer.url).searchParams.get('skuId')===offer.skuId&&offer.evidence?.length)
+  return {sourceUrl:offer.url,sourceQuote:offer.evidence.join(' · '),evidenceModel:part.model,identityStatus:'matched'};
+ return null;
+}
 export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},plan,dependencies={}){
   const {importSourceCad,sourceFetch,inspectImportedCad,wholePartExtentConflict,dimensionConflictMessage}=await import('./source-files.mjs');
   const research=dependencies.research||researchPart,importCad=dependencies.importCad||importSourceCad,fetchSource=dependencies.fetchSource||sourceFetch;
@@ -270,6 +295,11 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
       let record=cache[key];
       const useTaobao=['purchase','material'].includes(kind)&&(dependencies.market==='taobao'||part.procurementChannel==='taobao'||env.FORMBENCH_PROCUREMENT_CHANNEL==='taobao');
       if(record?.kind!==kind)record=null;
+      const billOnly=Boolean(dependencies.billSelection);
+      if((!record||billOnly&&!record.sourceUrl&&!record.reconstruction)&&!part.researchQuestion){
+        const known=documentedBillPart(part,dependencies.billSelection);
+        if(known){record={pendingCadResearch:true,attempts:0,...record,...known,model:part.model,kind};cache[key]=record;}
+      }
       // Old jobs could retain their first network error after a successful
       // retry. A sourced product must not display that obsolete failure.
       if(record?.productUrl)delete record.error;
@@ -286,19 +316,24 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
       const missing=staleIdentity||(record?.productStatus==='missing'&&record.attempts<2);
       const failed=(record?.error||record?.researchError)&&record.attempts<2;
       if(reused&&missing&&!failed&&!focused)track(env,'part.lookup-reused',{partIndex:index});
-      if(!record||focused||unresearchedIncluded||failed||(missing&&!reused)){
+      if(!record||focused||unresearchedIncluded||failed||(missing&&!reused)||(!billOnly&&record.pendingCadResearch&&(record.attempts||0)<2)){
         const attempts=(unresearchedIncluded?0:record?.attempts||0)+1;
         if(['custom','provided'].includes(kind)||kind==='included'&&!mountedIncluded)record={model:part.model,kind,attempts,detail:part.spec};
         else try{
           if(actionError)return;
           const previous=record;
-          const fresh=await research({...part,kind,researchQuestion,researchTokenBudget:previous?.researchTokenBudget||(/零件资料查询未完成/.test(previous?.researchError||'')?32768:undefined),researchDraft:previous?.researchDraft,
+          const fresh=await research({...part,kind,billOnly,researchQuestion,researchTokenBudget:previous?.researchTokenBudget||(/零件资料查询未完成/.test(previous?.researchError||'')?32768:undefined),researchDraft:previous?.researchDraft,
             previousEvidence:previous?{sourceUrl:previous.sourceUrl,detail:previous.detail,cadError:previous.cadError,cadUrl:previous.cadUrl,
               productChecks:previous.productChecks?.map(({url,status,reason})=>({url,status,reason})),identityUnconfirmed:legacyFocused}:undefined},env,send,signal);
           // Alternative-model evidence is never merged into the selected SKU.
           // Retain old evidence only if its identity was explicitly confirmed.
           const retained=fresh.identityStatus==='mismatch'&&previous?.identityStatus!=='matched'?null:previous;
           record={...retained,...fresh,kind,attempts,researchAttempted:true,lastResearchQuestion:researchQuestion};
+          if(billOnly)record.pendingCadResearch=true;
+          else if(fresh.identityStatus!=='mismatch'){
+            delete record.pendingCadResearch;
+            if(previous?.billEvidenceHash&&!record.sourceUrl){record.sourceUrl=previous.sourceUrl;record.sourceQuote=previous.sourceQuote;}
+          }
           if(part.selectedIdentity)record.selectedIdentity=selectedOrderIdentity(part.model,part.selectedIdentity);
           const required=[...new Set((part.requiredFactoryFunctions||record.requiredFactoryFunctions||[]).filter(k=>factoryKinds.includes(k)))];
           if(required.length)record.requiredFactoryFunctions=required;
@@ -363,16 +398,22 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
         const configuredSince=prior?.status==='setup-required'&&marketConfigured(env);
         const browser=typeof env.FORMBENCH_TAOBAO_BUYER_LOOKUP==='function';
         const transient=new Set(['temporarily-unavailable','login-required','verification-required','browser-unavailable','browser-attention-required','browser-permission-required']);
-        const needsWebRead=browser&&(prior?.scope!=='buyer-web'||transient.has(prior?.status)||transient.has(prior?.detailStatus));
+        const needsWebRead=browser&&(prior?.scope!=='buyer-web'||transient.has(prior?.status)||transient.has(prior?.detailStatus)||
+          !prior?.offer&&prior?.variantReview!==2&&['candidates','buyer-empty'].includes(prior?.status));
         const reuse=prior&&session?.['taobao:'+key]===inputs&&!configuredSince&&!needsWebRead;
         const receipt=reuse?prior:await readTaobaoPurchase(part,env,send,signal,dependencies.lookupMarket,dependencies.assessMarket);
         applyTaobaoPurchase(record,receipt,part);
+        const accessory=part.accessorySubstitution;
+        if(accessory&&receipt.offer?.url===accessory.url&&receipt.offer.skuId===accessory.skuId){
+          record.accessorySubstitution=accessory;
+          if(!record.sourceUrl){record.sourceUrl=accessory.url;record.sourceQuote=[receipt.offer.title,...receipt.offer.options].join(' · ');}
+        }
         if(session)session['taobao:'+key]=inputs;
         cache[key]=record;
       }
       // Try a focused, evidence-only repair here once, before spending time
       // building geometry for an interface the selected module cannot prove.
-      const needed=(record.requiredFactoryFunctions||[]).filter(k=>!record.factoryInterfaces?.some(v=>v.kind===k));
+      const needed=(billOnly?[]:record.requiredFactoryFunctions||[]).filter(k=>!record.factoryInterfaces?.some(v=>v.kind===k));
       if(needed.length&&!focused&&!dependencies.builtinFollowup&&!record.builtinResearchAttempted&&!actionError){
         const question='核实同一订货型号承担的出厂功能 '+needed.join('、')+'。分开核对厂家、商品名、版本和订货号，查可读取的原厂说明并摘录原文。若仍无证据，提出有资料的兼容成品替代，不伪造内部接线。';
         const forward=event=>event.completed===1?undefined:onProgress({...event,partIndex:index,total:parts.length,completed});

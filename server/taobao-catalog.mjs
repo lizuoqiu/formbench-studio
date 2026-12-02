@@ -85,8 +85,8 @@ function stockVariant(row){
  const qty=numberId(row.quantity);
  return {skuId,options,...(qty?{quantity:qty}:{}),stock:!qty?'unknown':Number(qty)>0?'in-stock':'out-of-stock'};
 }
-export async function searchTaobao(query,env={},signal,{details=true,send=fetch,orderCode='',detailLinks}={}){
- if(typeof env.FORMBENCH_TAOBAO_BUYER_LOOKUP==='function')return env.FORMBENCH_TAOBAO_BUYER_LOOKUP(query,env,signal,{details,orderCode,detailLinks});
+export async function searchTaobao(query,env={},signal,{details=true,send=fetch,orderCode='',detailLinks,variantQuery}={}){
+ if(typeof env.FORMBENCH_TAOBAO_BUYER_LOOKUP==='function')return env.FORMBENCH_TAOBAO_BUYER_LOOKUP(query,env,signal,{details,orderCode,detailLinks,variantQuery});
  const result=(status,extra={})=>({channel:'taobao',scope:'affiliate-catalog',status,reason:catalogMessages[status],searchUrl:searchUrl(query),candidates:[],...extra});
  if(!catalogConfigured(env))return result('setup-required');
  const search=await topRead(searchMethod,{q:query,adzone_id:env.TAOBAO_ADZONE_ID,page_size:'20',page_no:'1'},env,signal,send);

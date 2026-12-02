@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classifyBuyerPage,readBuyerPage} from './taobao-chrome.mjs';
+import {classifyBuyerPage,readBuyerPage,readBuyerVariants} from './taobao-chrome.mjs';
 import {createBuyerLookup} from './taobao-buyer-web.mjs';
 import {searchTaobao,searchUrl} from './taobao-catalog.mjs';
 import {readTaobaoPurchase,applyTaobaoPurchase} from './taobao-part-offer.mjs';
@@ -9,10 +9,32 @@ import {attachPartSources} from './part-sourcing.mjs';
 import {sourcedTaobaoOffer} from '../consumer-service.js';
 import {partIdentity} from '../part-records.js';
 
+test('choosing a visible product option accepts only the newly selected SKU and its own stock',async()=>{
+ const base='https://item.taobao.com/item.htm?id=12';let selected='B4',stale=false;
+ const snapshot=()=>({title:'Acme modules',pageUrl:base+'&skuId='+(selected==='B4'?'17':'92'),panel:true,
+  groups:[{options:['B4','B9'],selected:[selected]}],stock:selected==='B4'?'无货':'有货',price:'￥22'});
+ const page=classifyBuyerPage(snapshot(),base);
+ const window={selectOption:async(url,group,label)=>{assert.equal(url,base);assert.equal(group,0);if(!stale)selected=label;return true;},
+  sample:async()=>classifyBuyerPage(snapshot(),base)};
+ const run=()=>readBuyerVariants(window,page,'B9',new AbortController().signal,async()=>{});
+ assert.deepEqual((await run()).variants.map(v=>[v.skuId,v.stock,v.options]),[['92','in-stock',['B9']]]);
+ selected='B4';stale=true;assert.deepEqual((await run()).variants,[]);
+});
+
 const search=searchUrl('Acme 参数板'), item='https://item.taobao.com/item.htm?id=12&skuId=34';
 const listed={pageUrl:item,title:'参数板 D-8 - 淘宝网',panel:true,groups:[{selected:['带排针 D-8'],options:['带排针 D-8','仅排针']}],price:'￥ 23',stock:'有货'};
 const results={pageUrl:search,results:true,links:[{title:'Acme D-8 主板',url:item}]};
 const signal=new AbortController().signal;
+
+test('a failed buyer lookup retains the verified manufacturer ordering document without assigning seller stock',()=>{
+ const part={model:'Acme RT-7',qty:1},url='https://maker.example/order/RT-7';
+ const id={manufacturer:'Acme',orderCode:'RT-7'},hash='a'.repeat(64);
+ const record={model:part.model,productUrl:url,productIdentityCheck:{status:'matched',documentIdentity:id,sourceSha256:hash}};
+ applyTaobaoPurchase(record,{status:'buyer-empty'},part);
+ assert.deepEqual(record.orderingDocument,{url,identity:id,sourceSha256:hash});
+ assert.equal(record.productUrl,'');assert.equal(record.productIdentityCheck.status,'unverified');
+ assert.equal(record.procurement.offer,undefined);
+});
 
 test('network errors reload the same page with backoff; a login gate returns on the first observation',async()=>{
  let reads=0;const visits=[],delays=[];

@@ -1,6 +1,6 @@
 import {partIdentity} from '../part-records.js';
 import {inspectArchitecture} from './design-architecture.mjs';
-import {containsOrderCode} from './documented-part-identity.mjs';
+import {containsOrderCode,selectedOrderIdentity} from './documented-part-identity.mjs';
 import {format,structuredCall} from './design-review.mjs';
 import {selectedConnectionDelivery} from './device-connection.mjs';
 import {bindRequirements,transferCoverage} from './design-requirements.mjs';
@@ -9,7 +9,8 @@ import {completeTransferReview} from './transfer-evidence.mjs';
 
 const obj=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const number={type:'integer',minimum:0};
-const bindingSchema=obj({bindings:{type:'array',items:obj({target:number,partIndex:{anyOf:[number,{type:'null'}]},reason:{type:'string'}})}});
+const bindingSchema=obj({bindings:{type:'array',items:obj({target:number,partIndex:{anyOf:[number,{type:'null'}]},
+ manufacturer:{type:'string'},orderCode:{type:'string'},reason:{type:'string'}})}});
 const sameBoundary=(a,b)=>a.kind===b.kind&&a.role===b.role&&a.placement===b.placement;
 const buy=p=>p.kind==='purchase'||p.kind==='material';
 const unique=a=>[...new Set(a)];
@@ -25,17 +26,18 @@ async function bindLegacyMembers(s,cache,env,send,signal,assess){
   if(buy(m)){
    const candidates=matches.filter(({p})=>{
     const record=cache[partIdentity(p)],check=record?.productIdentityCheck;
-    const id=check?.documentIdentity;
+    const id=(check?.status==='matched'&&check.documentIdentity)||record?.orderingDocument?.identity||selectedOrderIdentity(p.model,p.selectedIdentity);
     const maker=id?.manufacturer?.split(/\s+/)[0];
-    return check?.status==='matched'&&maker&&containsOrderCode(m.model,maker)&&containsOrderCode(m.model,id.orderCode)&&
+    return maker&&containsOrderCode(m.model,maker)&&containsOrderCode(m.model,id.orderCode)&&
       (!id.revision||containsOrderCode(m.model,id.revision));
    });
-   if(candidates.length===1)m.model=candidates[0].p.model;
-  }else if(m.kind==='provided'&&matches.length){
+   if(candidates.length===1){m.model=candidates[0].p.model;continue;}
+  }
+  if((m.kind==='provided'||buy(m))&&matches.length){
    const key=JSON.stringify([m.model,m.kind,m.role,m.placement]);
    if(!byLabel.has(key)){
     byLabel.set(key,pending.length);
-    pending.push({label:m.model,role:m.role,uses:[],choices:matches.map(({p,i})=>({partIndex:i,model:p.model,purpose:p.purpose})),members:[]});
+    pending.push({label:m.model,kind:m.kind,role:m.role,uses:[],choices:matches.map(({p,i})=>({partIndex:i,model:p.model,purpose:p.purpose})),members:[]});
    }
    const t=pending[byLabel.get(key)];t.uses.push(d.subsystem);t.members.push(m);
   }
@@ -43,12 +45,18 @@ async function bindLegacyMembers(s,cache,env,send,signal,assess){
  if(!pending.length)return architecture;
  const input=pending.map(({members,...t},target)=>({target,...t}));
  const result=assess?await assess(input):(await structuredCall(send,env,signal,{instructions:
-  '恢复旧项目中用户已有设备的引用。逐项看原名、用途及备选行，只有指向同一台设备才给其 partIndex。不能把电脑、手机、网络设备或两台不同的同类设备混为一件。没有或不唯一填 null。',input:JSON.stringify(input),text:format('bom_architecture_binding',bindingSchema)},'核对已有设备对应的清单行')).value;
+  '把旧项目中的装配引用对应回同一份清单。已有设备按原名、用途和使用位置辨认，manufacturer 和 orderCode 填空。采购件仅当两个名称都印有同一厂家和订货号、版本和用途相符且清单中唯一才可对应，逐字返回共有的厂家和订货号。此处只核对同一行的引用，实际商品和库存仍按淘宝单独核实。不同设备或证据不足时 partIndex 填 null。',input:JSON.stringify(input),text:format('bom_architecture_binding',bindingSchema)},'核对装配引用对应的清单行')).value;
  if(!Array.isArray(result.bindings)||result.bindings.length!==pending.length)throw Error('旧方案的设备对应关系不完整。');
  for(const [i,t] of pending.entries()){
   const rows=result.bindings.filter(b=>b.target===i),v=rows[0];
   if(rows.length!==1||!v.reason?.trim()||v.partIndex!==null&&!t.choices.some(p=>p.partIndex===v.partIndex))throw Error('旧方案引用了无关的部件。');
-  if(v.partIndex!==null)for(const m of t.members)m.model=s.parts[v.partIndex].model;
+  if(v.partIndex===null)continue;
+  if(buy(t)){
+   const matches=label=>[v.manufacturer,v.orderCode].every(field=>field&&containsOrderCode(label,field));
+   const choices=t.choices.filter(c=>matches(c.model));
+   if(!matches(t.label)||choices.length!==1||choices[0].partIndex!==v.partIndex)continue;
+  }
+  for(const m of t.members)m.model=s.parts[v.partIndex].model;
  }
  return architecture;
 }
@@ -99,12 +107,22 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
  }
  if(selection.parts.filter(buy).some(p=>cache[partIdentity(p)]?.procurement)){
   const receipts=JSON.stringify(selection.parts.filter(buy).map(p=>{const r=cache[partIdentity(p)]?.procurement;return [p.model,p.qty,r?.checkedAt,r?.status,r?.offer?.url,r?.offer?.quantity];}));
-  if(saved.taobaoReceipts!==receipts){delete saved.packages;delete saved.transfers;saved.taobaoReceipts=receipts;}
+  if(saved.taobaoReceipts!==receipts){
+   delete saved.packages;
+   if(saved.transfers?.proofs?.some(t=>t.status==='insufficient'))delete saved.transfers;
+   saved.taobaoReceipts=receipts;
+  }
  }
+ if(saved.architecture&&inspectArchitecture(saved.architecture,selection.parts).issues.length)delete saved.architecture;
+ if(saved.packages&&!saved.packages.connections&&selection.parts.some(p=>p.accessorySubstitution))delete saved.packages;
  const architecture=await step('architecture',()=>bindLegacyMembers(selection,cache,env,send,signal,options.assessMembers));
  const original={...selection,architecture};
  const packages=await step('packages',()=>reviewPackages(original,cache,env,send,signal,options));
  let s=reconcileSelection(original,packages);
+ const transferScope=JSON.stringify([s.parts.map(p=>[partIdentity(p),p.qty,p.selectedIdentity?.orderCode]),
+  s.moduleEvidence.sources.map(v=>[v.partIndex,v.sourceUrl,v.sourceSha256,v.documentIdentity?.orderCode]),
+  s.moduleEvidence.review.wirelessChecks,s.requirementPlan]);
+ if(saved.transferScope!==transferScope){delete saved.transfers;saved.transferScope=transferScope;}
  const transfers=await step('transfers',()=>completeTransferReview(s,intake,cache,env,send,signal));
  s={...s,moduleEvidence:{...s.moduleEvidence,sources:[...s.moduleEvidence.sources,...transfers.additional],transferProofs:transfers.proofs}};
  const issues=[...(inspectArchitecture(s.architecture,s.parts)?.issues||[])];
@@ -144,6 +162,6 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
  const stock=packages.stock.filter(r=>!packages.removals.some(o=>o.partIndex===r.partIndex)).map(r=>({model:original.parts[r.partIndex].model,status:r.status,evidence:r.evidence}));
  const report={stage:'sourced-bom',cadReadiness:issues.length?'needs-repair':'ready',procurementReadiness:issues.length||orderingIssues.length||stock.some(r=>r.status!=='in-stock')?'needs-confirmation':'sources-in-stock',
   cadVerification:'not-performed',terminalVerification:'not-tested',physicalVerification:'not-tested',requirements:checks,
-  issues:unique(issues),orderingIssues,stock,omitted,checkedAt:new Date().toISOString()};
- return {selection:{...s,architectureIssues:inspectArchitecture(s.architecture,s.parts).issues},report};
+  issues:unique(issues),orderingIssues,stock,omitted,accessoryConnections:packages.connections||[],checkedAt:new Date().toISOString()};
+ return {selection:{...s,architectureIssues:inspectArchitecture(s.architecture,s.parts).issues},boundSelection:original,report};
 }

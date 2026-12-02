@@ -1,4 +1,4 @@
-import {sameModelSpelling} from './model-spelling.mjs';
+import {modelMention,sameModelSpelling} from './model-spelling.mjs';
 import {wirelessPolicy} from './intake-route-assessment.mjs';
 import {hardwareScopeInstructions,selectedConnectionDelivery,prototypeEnvironment} from './device-connection.mjs';
 import {partIdentity} from '../part-records.js';
@@ -207,7 +207,9 @@ function selectedPhysicalDuties(intake,plan,index,part){
    const doc=receipts[i];
    if(role?.kind!=='module'||!text(role.interfaceDescription)||!doc?.sourceSha256||!role.sourceUrl||
       doc.sourceUrl!==role.sourceUrl||!role.interfaceQuote||doc.interfaceQuote!==role.interfaceQuote)continue;
-   if(![part.model,productName].some(name=>sameModelSpelling(name,role.component)))continue;
+   // A supplier's longer order label may include headers, packaging or its
+   // own catalog code. The base name identifies manuals to re-read, not a pass.
+   if(![part.model,productName].some(name=>sameModelSpelling(name,role.component)||modelMention(name,role.component)))continue;
    duties.set(JSON.stringify([role.sourceUrl,role.interfaceDescription]),role);
   }
  }
@@ -306,7 +308,7 @@ export async function reviewModulePlan(ctx,plan,sources,env,send,signal,observed
    input:JSON.stringify({...selectionUserContext(ctx,plan),proposalSummary:plan.summary,architecture:plan.architecture,modulePlan:plan.modulePlan,
      ...(intake?{requirementPlan:plan.requirementPlan,hardwareBoundary:boundary}:{}),
      ...(links.length?{wirelessLinksToCheck:links.map(({linkId,direction,board,payload})=>({linkId,direction,intakeBoard:board,payload})),
-       reviewTask:'逐条检查本版 BOM 实际跨设备数据和控制走向，含家庭主机端。填当前实物收发板的行号及直接支持该无线能力的本版资料网址；内部有线和仅供电另计。无据填 unknown。'}:{}),
+       reviewTask:'逐条检查本版 BOM 实际跨设备数据和控制走向，含家庭主机端。核对收发角色、方向和所需载荷。资料支持该输送方式且没有与硬性规格冲突时，目标环境中的有效吞吐与持续运行留给实测，并保留条件；若接口确实缺失、方向不符或有明确容量上限则修订。填当前实物收发板的行号及直接支持该无线能力的本版资料网址；内部有线和仅供电另计。无据填 unknown。'}:{}),
      ...(multiple.length?{sharedModuleQuantities:multiple}:{}),observedUrls:[...observedUrls].slice(0,36),
      parts:plan.parts.map(({model,kind,purpose,spec,name,qty,role,placement})=>({model,kind,purpose,spec,...(intake?{name,qty,role,placement}:{})})),sources}),
    text:format('part_selection_review',schema)

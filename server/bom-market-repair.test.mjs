@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {partIdentity} from '../part-records.js';
-import {marketGaps,findMarketAlternatives} from './bom-market-repair.mjs';
+import {marketGaps,findMarketAlternatives,substituteAccessories} from './bom-market-repair.mjs';
 import {createBuyerLookup} from './taobao-buyer-web.mjs';
 import {readTaobaoPurchase} from './taobao-part-offer.mjs';
 import {searchTaobao} from './taobao-catalog.mjs';
@@ -56,4 +56,39 @@ test('an earlier marketplace link must pass a fresh detail read and independent 
   reviews++;assert.equal(options[0].quantity,3);return {row:options[0].row,reason:'型号、配置和数量吻合'};
  });
  assert.deepEqual(visited,[product]);assert.equal(reviews,1);assert.equal(out.offer.url,product);assert.equal(out.offer.skuId,'918');
+});
+test('unrelated English-brand search results trigger a same-code lookup before any reselection',async()=>{
+ const queries=[];
+ const lookup=async q=>{queries.push(q);return {scope:'buyer-web',status:'candidates',detailStatus:'ok',candidates:q==='P200'?
+  [{url:product,title:'Acme P200',variantStatus:'listed',variants:[{skuId:'918',options:['P200'],stock:'in-stock',quantity:'2'}]}]:[]};};
+ const receipt=await readTaobaoPurchase({...power,selectedIdentity:{manufacturer:'Acme',orderCode:'P200'}},{FORMBENCH_TAOBAO_BUYER_LOOKUP:()=>{}},null,signal,lookup,
+  async ({options})=>({row:options[0].row,reason:'same SKU and configuration'}));
+ assert.deepEqual(queries,['Acme P200','P200']);assert.equal(receipt.offer.url,product);assert.equal(receipt.searches.length,2);
+});
+
+test('a documented accessory change preserves the accepted core and connections and resumes from buyer evidence',async()=>{
+ const original={...power,placement:'loose',role:'external',selectedIdentity:{manufacturer:'Acme',orderCode:'P2'}};
+ const selection={parts:[board,original],architecture:[{interfaces:'The adapter supplies a fitted 5 V lead.',members:[board,original]}],
+  modulePlan:{coreParts:[{partIndex:0}]},moduleEvidence:{review:{verdict:'accept'}}};
+ const gap={...power,candidates:[{title:'供应商电源',url:product}]};
+ const env={FORMBENCH_TAOBAO_BUYER_LOOKUP:()=>{}},previous={};let calls=0,reads=0;
+ const lookup=async()=>{reads++;return {status:'candidates',detailStatus:'ok',candidates:[{title:'电源带固定线 5 V',url:product,variantStatus:'listed',
+  variants:[{skuId:'918',options:['5 V 固定线'],stock:'in-stock',quantity:2}]}]};};
+ const review=async input=>{calls++;assert.equal(input.previousEngineeringChoice.model,power.model);
+  assert.match(input.interfaces[0],/5 V/);assert.equal(input.offers[0].skuId,'918');
+  return {row:0,reason:'所选规格与设备的连接、用途和数量吻合',spec:'5 V，固定线'};};
+ const options={lookup,review,previous},replace=()=>substituteAccessories(selection,[gap],env,null,signal,options);
+ const changed=await replace();assert.equal(changed.parts[0],board);assert.equal(changed.moduleEvidence,selection.moduleEvidence);
+ assert.deepEqual(changed.parts[1].marketLinks,[product]);assert.equal(changed.parts[1].selectedIdentity,undefined);
+ assert.equal(changed.parts[1].qty,2);assert.equal(changed.architecture[0].members[1].model,changed.parts[1].model);
+ assert.equal(selection.parts[1].model,power.model);assert.deepEqual(await replace(),changed);assert.equal(calls,1);assert.equal(reads,1);
+ const insufficient=async()=>({status:'candidates',candidates:[{title:'电源',url:product,variantStatus:'listed',
+  variants:[{skuId:'918',options:['5 V'],stock:'in-stock'}]}]});
+ assert.equal(await substituteAccessories(selection,[gap],env,null,signal,{lookup:insufficient,review:()=>assert.fail()}),null);
+ assert.equal(await substituteAccessories(selection,[{...gap,model:board.model}],env,null,signal,{lookup:()=>assert.fail()}),null);
+ const lead={...original,name:'配套线',model:'Lead L4',qty:1,spec:'specified lead'};
+ const multi={...selection,parts:[board,original,lead]};
+ const partial=await substituteAccessories(multi,[gap,{...gap,model:lead.model}],env,null,signal,{
+  lookup,review:input=>input.previousEngineeringChoice.model===lead.model?{row:null,spec:'',reason:'没有合适的线'}:review(input)});
+ assert.deepEqual(partial.parts[1].marketLinks,[product]);assert.equal(partial.parts[2],lead);
 });
