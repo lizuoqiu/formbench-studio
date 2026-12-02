@@ -285,8 +285,15 @@ const model=(id,label,efforts)=>({id,label,efforts,defaultEffort:'max'});
 const apiModels=[model(sol,'Sol',['low','high','max']),model('gpt-6.2-astra','Astra',['max'])];
 const codexModels=[model(sol,'Sol',['medium','high','max','ultra']),model(luna,'GPT-6-Luna',['high','max','ultra'])];
 async function runSelectionWorkbench(t){
- const {url,close}=await serveWorkbench();t.after(close);
- const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});t.after(()=>browser.close());
+ const {url,close}=await serveWorkbench();
+ let browser;
+ t.after(async()=>{
+  // The final navigation can still be fetching static files from this server.
+  try{
+   for(const tab of browser?.contexts()||[])await tab.unrouteAll({behavior:'wait'});
+  }finally{try{await browser?.close()}finally{await close()}}
+ });
+ browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});
  const context=await browser.newContext(),pages='https://formwork-settings-test.github.io',local='http://127.0.0.1:4173';
  context.setDefaultTimeout(8000);
  const requests=[],id='01234567-89ab-cdef-0123-456789abcdef';
