@@ -303,7 +303,7 @@ async function runSelectionWorkbench(t){
    designProviders:[{id:'openai-api',model:sol,models:apiModels},{id:'local-codex',model:sol,effort:state.codexEffort,models:state.models}]}});
   if(['/api/design','/api/design-jobs'].includes(u.pathname)){
    const data=request.postDataJSON();
-   const selection=Object.fromEntries(['provider','model','effort'].filter(key=>Object.hasOwn(data,key)).map(k=>[k,data[k]]));
+   const selection=Object.fromEntries(['provider','model','effort','procurementMode'].filter(key=>Object.hasOwn(data,key)).map(k=>[k,data[k]]));
    requests.push({path:u.pathname,action:data.action,selection});
    if(u.pathname==='/api/design')return route.fulfill({json:{decision:'ready'}});
    state.selected=selection;
@@ -320,6 +320,32 @@ async function runSelectionWorkbench(t){
  });
  return {context,pages,local,requests,state,id};
 }
+test('deferred procurement survives Pages handoff, model selection and reload without starting product searches',async t=>{
+ const {context,pages,local,requests,state}=await runSelectionWorkbench(t);
+ const publicPage=await context.newPage();
+ await publicPage.goto(pages+'/?new=1');
+ await publicPage.getByRole('button',{name:'在本机生成'}).waitFor();
+ await publicPage.locator('.run-options summary').click();
+ await publicPage.locator('#run-procurement').selectOption('deferred');
+ await publicPage.locator('#run-provider').selectOption('local-codex');
+ await publicPage.locator('#run-model').selectOption(luna);
+ await publicPage.locator('#wish').fill('会发光的钥匙扣');
+ const opened=context.waitForEvent('page');await publicPage.locator('#generate').click();
+ const page=await opened;await page.waitForURL(local+'/**');
+ const products=[];
+ page.on('request',r=>{if(/\/api\/(?:catalog|products)|taobao\.com/.test(r.url()))products.push(r.url())});
+ await page.locator('#run-model option[value="'+luna+'"]:enabled').waitFor({state:'attached'});
+ assert.equal(await page.locator('#run-procurement').inputValue(),'deferred');
+ await page.locator('#generate:enabled').click();
+ await page.locator('#entry-progress[data-phase=sourcing]').waitFor();
+ assert.deepEqual(requests.map(r=>r.selection.procurementMode),['deferred','deferred']);
+ await page.reload();await page.locator('#entry-progress[data-phase=sourcing]').waitFor();
+ state.complete=true;await page.locator('#view-parts').click();
+ await page.getByText(/采购暂缓/).waitFor();
+ assert.ok(await page.locator('#shopping-cart').isHidden());
+ assert.equal(await page.locator('[data-pick]').count(),0);
+ assert.deepEqual(products,[]);
+});
 async function selectionValues(page){
  return Promise.all(['provider','model','effort'].map(k=>page.locator('#run-'+k).inputValue()));
 }

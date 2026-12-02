@@ -5,7 +5,7 @@ import {packagingPage} from './bom-procurement.mjs';
 import {createHardwareDocumentReader} from './hardware-document-review.mjs';
 import {recoverSelectionDocument} from './selection-document-recovery.mjs';
 import {readProductOffer} from './product-offer-reader.mjs';
-import {checkModulePlan,intakeSelectionSchema,modulePlanInstructions,modulePlanSchema,moduleSelectionMethod,requirementPlanInstructions,requirementPlanIssues,reviewModulePlan,selectionUserContext} from './part-selection.mjs';
+import {checkModulePlan,preserveAccessoryCores,intakeSelectionSchema,modulePlanInstructions,modulePlanSchema,moduleSelectionMethod,requirementPlanInstructions,requirementPlanIssues,reviewModulePlan,selectionUserContext} from './part-selection.mjs';
 import {inspectProductDocument} from './part-visual-reference.mjs';
 import {verifyFactoryInterfaces} from './factory-interfaces.mjs';
 import {containsOrderCode,proposedOrderIdentity,selectedOrderIdentity} from './documented-part-identity.mjs';
@@ -34,7 +34,8 @@ export const selectionSchema=object({name:string,summary:string,modulePlan:modul
 })}});
 export async function selectParts(ctx,env,send,signal,dependencies={}){
   const [guide,policy]=await Promise.all([officialStageGuide('planning',env),hardwarePolicyGuide('planning',env)]);
-  const taobaoShortlist=ctx.taobaoShortlist??ctx.intake?.componentResearch?.supplyComparison?.approaches??[];
+  const deferred=env.FORMBENCH_PROCUREMENT_CHANNEL==='deferred';
+  const taobaoShortlist=deferred?[]:ctx.taobaoShortlist??ctx.intake?.componentResearch?.supplyComparison?.approaches??[];
   const previous=ctx.baseDesign||ctx.repairCandidate?.design;
   let reselection=ctx.reselection;
   if(ctx.intake&&reselection){
@@ -59,7 +60,7 @@ export async function selectParts(ctx,env,send,signal,dependencies={}){
   if(ctx.intake)request.instructions+=' 架构 members 用本次 parts 的零基 partIndex 和 deviceUse；程序从该行取得货号、安装和采购类别。';
   if(ctx.intake)request.instructions+='\n'+requirementPlanInstructions+' 既有体验原话在 experienceTerms，不能把自动送达改为用户主动取回。核心件可用两项原厂资料：sourceUrl 为技术页，orderSourceUrl 为能对应真实购买配置的原厂订货页；同页或不适用填空字符串。interfaceQuote 是阅读线索，独立资料审核会自行阅读原文。';
   if(ctx.intake)request.instructions+=' 单独购买的材料也需选具体可订购的品名、规格和有售的配置。有目录号就记录。加工商包料时在 custom 行说明，避免让用户重复购买原料。';
-  request.instructions+=' 采购入口固定为淘宝。优先选本次淘宝商品候选，原厂订货页用于识别型号、接口和 CAD；购买配置、现货和随货内容由淘宝接口单独核实。只为查证已选器件的技术能力和原厂型号使用网页工具。';
+  request.instructions+=deferred?' 采购暂缓。仅查原厂文档与制造商料号，按技术适配选择并记录配置、接口和数量。不要查商品链接、店铺或库存。':' 采购入口固定为淘宝。优先选本次淘宝商品候选，原厂订货页用于识别型号、接口和 CAD；购买配置、现货和随货内容由淘宝接口单独核实。只为查证已选器件的技术能力和原厂型号使用网页工具。';
   if(reselection?.marketAlternatives?.length)request.instructions+=' marketAlternatives 里每个候选都带着实际淘宝标题。仅重选缺货或未能匹配的行，保留其用途、连接两端和必要规格，并复用已通过的行。优先选已有候选中能明确识别订货配置、能查到资料的型号。组合改变时同步调整实际需要的配套。自备、随货和定制必须有原需求或现有产品资料依据。';
   let result,moduleEvidence;
   const observed=new Set(),verifiedSources=new Map();
@@ -80,6 +81,7 @@ export async function selectParts(ctx,env,send,signal,dependencies={}){
     const {motionRequirements,parts}=result.value;
     if(!validMotionRequirements(motionRequirements))throw Error('选型方案缺少有效的运动约定。');
     if(!Array.isArray(parts)||!parts.length||parts.length>MAX_DESIGN_PARTS)throw Error('零件规划数量无效。');
+    const retainedCores=preserveAccessoryCores(result.value,ctx,dependencies.priorAccessorySelection);
     const {architecture,issues}=bindSelectionMembers(result.value.architecture,parts);
     if(!issues.length){
       validateArchitecture(architecture);
@@ -89,7 +91,8 @@ export async function selectParts(ctx,env,send,signal,dependencies={}){
     const currentSources=ctx.intake?result.webSourceUrls:result.sourceUrls;
     for(const url of currentSources||[])observed.add(url);
     if(!issues.length){
-      const checked=await checkModulePlan(result.value,ctx,observed,{fetchSource:dependencies.fetchSource,signal,verifiedSources,readDocument});
+      const checked=await checkModulePlan(result.value,ctx,observed,{fetchSource:dependencies.fetchSource,signal,verifiedSources,readDocument,retainedCores});
+      if(dependencies.priorAccessorySelection)for(const s of checked.sources){if(s.status==='verified'&&s.sourceSha256)observed.add(s.sourceUrl);}
       issues.push(...checked.issues);
       if(!issues.length){
         const review=await reviewModulePlan(ctx,result.value,checked.sources,env,send,signal,observed,readDocument);
@@ -113,7 +116,7 @@ export async function selectParts(ctx,env,send,signal,dependencies={}){
     const matching=marketRows.filter(row=>row?.title&&(identity?.orderCode&&containsOrderCode(row.title,identity.orderCode)||
       modelMention(row.title,identity?.productName||part.model))).map(row=>taobaoDetailUrl(row.url));
     const marketLinks=[...new Set([marketReference,...matching].filter(url=>observedOffers.has(url)))].slice(0,4);
-    return {...part,...(identity?{selectedIdentity:identity}:{}),...(['purchase','material'].includes(part.kind)?{procurementChannel:'taobao',...(marketLinks.length?{marketLinks}:{})}:{})};
+    return {...part,...(identity?{selectedIdentity:identity}:{}),...(!deferred&&['purchase','material'].includes(part.kind)?{procurementChannel:'taobao',...(marketLinks.length?{marketLinks}:{})}:{})};
   });
   return {...result.value,...(ctx.intake?{intake:ctx.intake}:{}),moduleEvidence,parts,...(evidence.issues.length?{architectureIssues:evidence.issues}:{}),
     generation:{...responseProvenance({...result,sourceUrls:[...observed]}),skills:guide.sources,policy:policy.skill}};
@@ -278,6 +281,7 @@ function documentedBillPart(part,selection){
  return null;
 }
 export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},plan,dependencies={}){
+  const deferred=env.FORMBENCH_PROCUREMENT_CHANNEL==='deferred';
   const {importSourceCad,sourceFetch,inspectImportedCad,wholePartExtentConflict,dimensionConflictMessage}=await import('./source-files.mjs');
   const research=dependencies.research||researchPart,importCad=dependencies.importCad||importSourceCad,fetchSource=dependencies.fetchSource||sourceFetch;
   // Resume jobs saved before cosmetic manufacturer-name normalization.
@@ -293,7 +297,7 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
       signal.throwIfAborted();
       await onProgress({stage:'sourcing',message:'正在核对 '+part.name,partIndex:index,partName:part.name,total:parts.length,completed});
       let record=cache[key];
-      const useTaobao=['purchase','material'].includes(kind)&&(dependencies.market==='taobao'||part.procurementChannel==='taobao'||env.FORMBENCH_PROCUREMENT_CHANNEL==='taobao');
+      const useTaobao=!deferred&&['purchase','material'].includes(kind)&&(dependencies.market==='taobao'||part.procurementChannel==='taobao'||env.FORMBENCH_PROCUREMENT_CHANNEL==='taobao');
       if(record?.kind!==kind)record=null;
       const billOnly=Boolean(dependencies.billSelection);
       if((!record||billOnly&&!record.sourceUrl&&!record.reconstruction)&&!part.researchQuestion){
@@ -313,7 +317,7 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
       const inputs=lookups&&JSON.stringify([kind,part.name,part.spec,part.purpose,part.placement,
         proposedOrderIdentity(part.selectedIdentity),[...new Set(part.requiredFactoryFunctions||[])].sort()]);
       const reused=Boolean(lookups&&Object.hasOwn(lookups,key)&&lookups[key]===inputs&&record?.researchAttempted);
-      const missing=staleIdentity||(record?.productStatus==='missing'&&record.attempts<2);
+      const missing=deferred?(['purchase','material'].includes(kind)&&(!record?.sourceUrl||taobaoDetailUrl(record.sourceUrl))):staleIdentity||(record?.productStatus==='missing'&&record.attempts<2);
       const failed=(record?.error||record?.researchError)&&record.attempts<2;
       if(reused&&missing&&!failed&&!focused)track(env,'part.lookup-reused',{partIndex:index});
       if(!record||focused||unresearchedIncluded||failed||(missing&&!reused)||(!billOnly&&record.pendingCadResearch&&(record.attempts||0)<2)){
@@ -364,7 +368,7 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
           const read=checkBuiltIns?(url,opts)=>{if(!documents.has(url))documents.set(url,fetchSource(url,opts));return documents.get(url);}:fetchSource;
           const offerReader=['purchase','material'].includes(kind)&&fresh.researchProvenance?
             (doc,model,identity)=>readProductOffer(doc,model,identity,env,send,signal):undefined;
-          if(!useTaobao)await checkProductSources(record,fresh,legacyFocused?null:retained,kind,part,read,signal,offerReader);
+          if(!useTaobao&&!deferred)await checkProductSources(record,fresh,legacyFocused?null:retained,kind,part,read,signal,offerReader);
           if(checkBuiltIns){
             record.factoryChecks=[];
             const verified=await verifyFactoryInterfaces(claims,record,read,signal,check=>record.factoryChecks.push(check));
@@ -391,7 +395,11 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
         }
         cache[key]=record;
       }
-      if(useTaobao){
+      if(deferred&&['purchase','material'].includes(kind)){
+        delete record.productUrl;delete record.productIdentityCheck;delete record.packagingPage;
+        record.productStatus='deferred';delete record.productEvidence;delete record.productNote;
+        record.procurement={status:'deferred',reason:'本项目暂缓采购核对。'};
+      }else if(useTaobao){
         // A resumed job can carry a previous market's identity, stock and bundle proof.
         const prior=record.procurement,session=dependencies.ordinaryLookups;
         const inputs=JSON.stringify([part.model,part.spec,part.selectedIdentity,part.qty]);
@@ -400,7 +408,7 @@ export async function sourceParts(parts,cache,env,send,signal,onProgress=()=>{},
         const transient=new Set(['temporarily-unavailable','login-required','verification-required','browser-unavailable','browser-attention-required','browser-permission-required']);
         const needsWebRead=browser&&(prior?.scope!=='buyer-web'||transient.has(prior?.status)||transient.has(prior?.detailStatus)||
           !prior?.offer&&prior?.variantReview!==2&&['candidates','buyer-empty'].includes(prior?.status));
-        const reuse=prior&&session?.['taobao:'+key]===inputs&&!configuredSince&&!needsWebRead;
+        const reuse=prior&&prior.status!=='deferred'&&session?.['taobao:'+key]===inputs&&!configuredSince&&!needsWebRead;
         const receipt=reuse?prior:await readTaobaoPurchase(part,env,send,signal,dependencies.lookupMarket,dependencies.assessMarket);
         applyTaobaoPurchase(record,receipt,part);
         const accessory=part.accessorySubstitution;
@@ -502,6 +510,7 @@ export function sourcingIssues(design,cache){
     if(!r)return ['尚未核实 '+part.name+' 的型号和来源。'];
     if(r.identityStatus==='mismatch')return ['部件资料的对应型号未确认：'+part.name+'（'+part.model+'）。替代候选不可混入原型号；由设计阶段明确选型后重新核对其商品、尺寸和 CAD。'];
     if(['custom','included','provided'].includes(r.kind))return [];
+    if(r.procurement?.status==='deferred'&&(!r.sourceUrl||taobaoDetailUrl(r.sourceUrl)||r.identityStatus!=='matched'))return [part.model+' 缺少对应型号的技术资料。'];
     if(r.procurement&&r.procurement.status!=='matched')return []; // Procurement state is reported separately from CAD revisions.
     if(!r.productUrl)return ['未找到 '+part.name+'（'+part.model+'）的实际商品页。请选择资料和商品可查的替代型号，或在本轮补查。'];
     if(r.productIdentityCheck?.status!=='matched')return ['商品型号待核对：'+part.name+'（'+part.model+'）缺少对应单品页面的订货号证据；系列、搜索结果和只有链接的记录不算确认。'];

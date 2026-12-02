@@ -127,6 +127,7 @@ function normalizeDesign(d){
   if(generation&&text(g.reasoning?.effort,40))generation.reasoning={effort:text(g.reasoning.effort,40)};
   if(generation&&/^\/api\/design-jobs\/[a-f0-9-]{36}\/cad\.json$/.test(g.cadUrl||''))generation.cadUrl=g.cadUrl;
   if(generation&&g.workflow)generation.workflow=g.workflow;
+  if(generation&&g.procurementMode==='deferred')generation.procurementMode='deferred';
   if(generation&&g.designReview?.status==='preview-reviewed'&&Array.isArray(g.designReview.checks)){
     generation.designReview=structuredClone(g.designReview);
   }

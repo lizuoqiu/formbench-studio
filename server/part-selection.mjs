@@ -4,7 +4,7 @@ import {hardwareScopeInstructions,selectedConnectionDelivery,prototypeEnvironmen
 import {partIdentity} from '../part-records.js';
 import {format,ModelStageError,responseProvenance,structuredCall} from './design-review.mjs';
 import {verifyPartSelectionSource,verifyMappedSelectionSource,verifyReviewedSelectionSource} from './part-selection-source.mjs';
-import {selectedOrderIdentity} from './documented-part-identity.mjs';
+import {containsOrderCode,selectedOrderIdentity} from './documented-part-identity.mjs';
 import {requirementUserEvidence} from './design-requirements.mjs';
 
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
@@ -236,7 +236,33 @@ async function reviewPhysicalDuties(proposed,duties,observedUrls,readDocument,ve
  return {receipts,issues};
 }
 
-export async function checkModulePlan(plan,ctx,observedUrls=[],{fetchSource,signal,verifiedSources=new Map(),readDocument}={}){
+// Apply an accessory-only repair to the previous engineering contract. The
+// proposal may paraphrase the core or move it by accident. Preserve the actual
+// approved row before binding the new assembly indices; a different SKU or
+// changed requirement assignment must receive an independent review.
+export function preserveAccessoryCores(plan,ctx,previous){
+ const result=new Map();
+ if(previous?.moduleEvidence?.review?.verdict!=='accept'||JSON.stringify(previous.intake)!==JSON.stringify(ctx.intake))return result;
+ const duties=(s,index)=>(s.requirementPlan||[]).filter(r=>r.partIndices.includes(index)).map(r=>
+  JSON.stringify([r.requirementId,r.disposition,[...r.routeIds].sort()])).sort();
+ for(const item of plan.modulePlan?.coreParts||[]){
+  const i=item.partIndex,part=plan.parts[i];
+  if(item.use!=='documented-module'||!part)continue;
+  const old=previous.parts.findIndex(p=>partIdentity(p)===partIdentity(part));
+  const original=previous.parts[old],id=original?.selectedIdentity,core=previous.modulePlan.coreParts.find(c=>c.partIndex===old);
+  if(!id?.orderCode||core?.use!==item.use||!containsOrderCode(part.model,id.orderCode)||
+     (part.orderIdentity?.orderCode&&part.orderIdentity.orderCode!==id.orderCode)||
+     JSON.stringify(duties(plan,i))!==JSON.stringify(duties(previous,old)))continue;
+  const receipts=previous.moduleEvidence.sources.filter(s=>s.partIndex===old&&partIdentity(s)===partIdentity(original));
+  if(!receipts.length||receipts.some(s=>s.status!=='verified'||!s.sourceSha256||s.documentIdentity?.orderCode!==id.orderCode||
+      s.reading?.decision!=='supported'||!s.reading.identity?.length||!s.reading.physicalInterface?.length))continue;
+  plan.parts[i]={...original,orderIdentity:id};
+  Object.assign(item,core,{partIndex:i});
+  result.set(i,receipts.map(s=>({...s,partIndex:i})));
+ }
+ return result;
+}
+export async function checkModulePlan(plan,ctx,observedUrls=[],{fetchSource,signal,verifiedSources=new Map(),readDocument,retainedCores=new Map()}={}){
  const spec=plan.modulePlan,parts=plan.parts,issues=[],sources=[];
  if(!text(spec?.projectFunction)||!Array.isArray(spec.coreParts)||!spec.coreParts.length||spec.coreParts.length>parts.length){
    return {sources,issues:['列出主体中承担目标功能的 BOM 行、接入方法，以及本项目实际实现的功能。']};
@@ -269,6 +295,8 @@ export async function checkModulePlan(plan,ctx,observedUrls=[],{fetchSource,sign
      continue;
    }
    if(!['purchase','included'].includes(p.kind)){issue('请核对所选模块及其对应的采购或随货行。');continue}
+   const prior=retainedCores.get(i);
+   if(prior){sources.push(...prior);continue;}
    const orderIdentity=p.orderIdentity||p.selectedIdentity;
    const mapping=selectedVariantReference(ctx.intake,plan,i,item,p,orderIdentity);
    const cacheKey=JSON.stringify([p.model,orderIdentity,item.sourceUrl,item.orderSourceUrl,item.interfaceQuote,item.projectWork,...(mapping?[mapping]:[])]);

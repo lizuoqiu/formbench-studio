@@ -4,10 +4,30 @@ import {partIdentity} from '../part-records.js';
 import {bindSelectionMembers} from './design-architecture.mjs';
 import {prepareBomHandoff,reintroducedPurchaseIssues} from './bom-handoff.mjs';
 import {reviewPackages} from './bom-procurement.mjs';
+import {sourceParts} from './part-sourcing.mjs';
 import {bindRequirements,transferCoverage} from './design-requirements.mjs';
 import {transferReferenceKey} from './device-connection.mjs';
 
 const signal=new AbortController().signal;
+test('deferring procurement keeps hardware evidence mandatory and ignores stale marketplace receipts',async()=>{
+ const s=structuredClone(selection),records=structuredClone(cache);
+ const env={FORMBENCH_PROCUREMENT_CHANNEL:'deferred'};
+ s.moduleEvidence.sources=s.parts.flatMap((p,i)=>p.kind==='purchase'?[{model:p.model,partIndex:i,status:'verified',
+  sourceUrl:'https://manufacturer.example/manual/'+i,sourceSha256:'a'.repeat(64),documentIdentity:{orderCode:'C'+i},
+  reading:{decision:'supported',identity:[{text:p.model}],physicalInterface:[{text:'interface'}]}}]:[]);
+ let calls=0;
+ const forbidden=()=>{calls++;throw Error('Unexpected purchase request')};
+ await sourceParts(s.parts,records,env,null,signal,undefined,undefined,{market:'taobao',billSelection:s,lookupMarket:forbidden,research:forbidden});
+ const opts={assess:forbidden,checkpoint:{packages:{stock:[{partIndex:0,status:'in-stock'}]}}};
+ const {report}=await prepareBomHandoff(s,records,env,null,signal,opts);
+ assert.equal(report.cadReadiness,'ready');
+ assert.equal(report.procurementReadiness,'deferred');
+ assert.deepEqual(report.stock,[]);assert.equal(report.technicalParts.length,3);
+ assert.equal(report.physicalVerification,'not-tested');assert.equal(calls,0);
+ s.moduleEvidence.sources.pop();delete records[partIdentity(s.parts[2])].sourceUrl;
+ const missing=await prepareBomHandoff(s,records,env,null,signal,opts);
+ assert.equal(missing.report.cadReadiness,'needs-repair');
+});
 const parts=[
  {model:'Acme Meter A3',kind:'purchase',role:'internal',placement:'mounted',qty:1},
  {model:'Acme C-11 spare lead',kind:'purchase',role:'external',placement:'loose',qty:1},

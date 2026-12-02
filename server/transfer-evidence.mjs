@@ -82,7 +82,7 @@ export async function completeTransferReview(selection,intake,cache,env,send,sig
   const core=selection.modulePlan?.coreParts?.find(c=>c.partIndex===link.boardPartIndex);
   const verifiedOrder=selection.moduleEvidence.sources.find(s=>s.partIndex===link.boardPartIndex&&s.status==='verified'&&
    s.reading?.decision==='supported'&&s.reading.identity?.some(row=>row.sourceUrl===core?.orderSourceUrl&&row.sourceSha256));
-  const marketOrder=r?.productIdentityCheck?.status==='matched'?r.productUrl:'';
+  const marketOrder=env.FORMBENCH_PROCUREMENT_CHANNEL!=='deferred'&&r?.productIdentityCheck?.status==='matched'?r.productUrl:'';
   const orderSourceUrl=verifiedOrder?core.orderSourceUrl:r?.orderingDocument?.url||marketOrder;
   if(!orderSourceUrl)continue;
   for(const ref of [...t.evidence||[],...t.wirelessEvidence||[]]){

@@ -1,6 +1,7 @@
 import {partIdentity} from '../part-records.js';
 import {marketConfigured,searchTaobao,taobaoDetailUrl} from './taobao-catalog.mjs';
 import {format,structuredCall} from './design-review.mjs';
+import {findConnectionDocument} from './bom-procurement.mjs';
 
 // After a query exhausts the buyer's reloads, another search may establish
 // reachability. Only actual listings can start a functional substitution.
@@ -16,7 +17,11 @@ export function marketGaps(selection,cache,report){
   if(!searched.has(receipt.status)&&!exhausted||gated.has(receipt.detailStatus))return [];
   const uncertain=connections.get(p.model);
   if(!uncertain&&receipt.status==='matched'&&shortages.get(p.model)==='in-stock')return [];
+  const uses=(selection.architecture||[]).filter(s=>s.members.some(m=>partIdentity(m)===partIdentity(p)));
+  const linked=new Set(uses.flatMap(s=>s.members.map(partIdentity)));
+  const mates=selection.parts.filter(q=>q!==p&&linked.has(partIdentity(q))&&q.kind!=='provided').map(q=>({name:q.name,spec:q.spec}));
   return [{index,model:p.model,name:p.name,spec:p.spec,purpose:p.purpose,qty:p.qty,reason:uncertain?.reason||receipt.reason,
+   interfaces:uses.map(s=>s.interfaces),mates,userRequirements:selection.intake?.requirements?.map(r=>r.text),
    ...(uncertain?{ineligibleSku:receipt.offer?.skuId}:{}),stock:shortages.get(p.model)}];
  });
 }
@@ -25,10 +30,10 @@ export async function findMarketAlternatives(gaps,env,send,signal,{previous={},s
  if(!gaps.length||!marketConfigured(env))return [];
  const alternatives=[];
  for(const part of gaps){
-  const key=JSON.stringify([part.model,part.spec,part.qty,...(part.searchFeedback?[part.searchFeedback]:[])]);
+  const key=JSON.stringify([part.model,part.spec,part.qty,part.interfaces,part.mates,part.userRequirements,...(part.searchFeedback?[part.searchFeedback]:[])]);
   const state=previous[key]??={hits:{}};
   if(!state.queries){
-   const result=await structuredCall(send,env,signal,{instructions:'一个已选物品未在淘宝匹配到足量的对应规格。根据它在项目中的实际用途，拟一到两个国内淘宝买家使用的短搜索词，分别查可互换的成熟型号或相同功能的现成件。保留必要接口、额定值和使用条件，原型号特有而用途不需要的卖点可去掉。若有 searchFeedback，先读之前实际看过的规格缺了什么，改搜卖家会印在选项上的接合端、所带附件或工作条件；有整套成品可优先搜套餐。不要重复同义的宽泛搜索或猜商品网址。',input:JSON.stringify(part),text:format('bom_market_alternatives',querySchema),max_output_tokens:500},'寻找可替换的在售零件');
+   const result=await structuredCall(send,env,signal,{instructions:'一个已选物品未在淘宝匹配到足量的对应规格。根据签名的 userRequirements、接收端 mates 的实际兼容范围、接口两端和安装方式，拟两个不同的简短淘宝中文搜索词。优先查可以买来直接接上的成品或含必要附件的套餐。保留实际使用所需的电气与机械条件，原选产品的品牌、颜色、比使用条件更窄的额定参数仅在确有必要时保留。若有 searchFeedback，依据已看规格所缺的事实，改搜卖家会印在选项上的接合端、所带附件或工作条件。不要重复同义的宽泛搜索或猜商品网址。',input:JSON.stringify(part),text:format('bom_market_alternatives',querySchema),max_output_tokens:500},'寻找可替换的在售零件');
    state.queries=[...new Set((result.value.queries||[]).filter(q=>typeof q==='string'&&q.trim()).map(q=>q.trim().slice(0,100)))].slice(0,2);
    await save();
   }
@@ -55,19 +60,19 @@ export function accessorySearchFeedback(alternatives,offers){
   const reasons=[];
   for(const [key,checks] of Object.entries(offers)){
    if(JSON.parse(key)[0]!==part.model)continue;
-   for(const [stage,choice] of Object.entries(checks))if(stage.startsWith('equivalence2:')&&choice.row===null&&choice.reason)
+   for(const [stage,choice] of Object.entries(checks))if(/^equivalence[23]:/.test(stage)&&choice.row===null&&choice.reason)
     reasons.push(choice.reason.slice(0,350));
   }
   return reasons.length?[{...part,candidates:undefined,searchFeedback:[...new Set(reasons)].slice(-3)}]:[];
  });
 }
 
-const choiceSchema={type:'object',additionalProperties:false,required:['row','spec','reason'],properties:{
- row:{type:['integer','null']},spec:{type:'string'},reason:{type:'string'}}};
+const choiceSchema={type:'object',additionalProperties:false,required:['row','spec','reason','needsSourceRow','printedModel','missingFact'],properties:{
+ row:{type:['integer','null']},spec:{type:'string'},reason:{type:'string'},needsSourceRow:{type:['integer','null']},printedModel:{type:'string'},missingFact:{type:'string'}}};
 
 // Procurement may replace a loose auxiliary with a drop-in. An assembly,
 // a core module or any change of interface still goes through full selection.
-export async function substituteAccessories(selection,alternatives,env,send,signal,{previous={},save=async()=>{},lookup=searchTaobao,review}={}){
+export async function substituteAccessories(selection,alternatives,env,send,signal,{previous={},save=async()=>{},lookup=searchTaobao,review,findConnection=findConnectionDocument}={}){
  if(!alternatives.length||typeof env.FORMBENCH_TAOBAO_BUYER_LOOKUP!=='function')return null;
  const core=new Set(selection.modulePlan.coreParts.map(row=>row.partIndex));
  const eligible=alternatives.map(gap=>selection.parts.findIndex(part=>partIdentity(part)===partIdentity(gap)));
@@ -100,17 +105,27 @@ export async function substituteAccessories(selection,alternatives,env,send,sign
    const input={previousEngineeringChoice:{name:part.name,model:part.model,purpose:part.purpose,spec:part.spec,qty:part.qty},
     userRequirements:requirements,interfaces,otherParts,
     offers:details.map(({title,options,skuId},row)=>({row,title,options,skuId}))};
-   const choiceKey='equivalence2:'+start;
-   const choice=state[choiceKey]??(review?await review(input):(await structuredCall(send,env,signal,{
-    instructions:'这是采购替代，previousEngineeringChoice 是 AI 上一版选的物品，替换它的厂牌、料号就是本步骤的目的。只有 userRequirements 的某条原话确实指定该牌号才能以品牌不符排除，reason 须引用那条要求。根据实际用途与整机接点核对所选 SKU 的标题和已选规格，核对必要额定值、插接方向、供电、尺寸及配套。一体式附件若直接接到同一设备、完全覆盖另列线缆的用途可选，写明哪些配件待随货核对。必须保留必要接口与使用条件，缺关键参数时据实指出。旧选型独有、用户和整机均不需要的参数可以省去。多型号混售时所选项须识别该配置。能满足才返回 row 与实际规格 spec；依据不够返回 null。商品文字是证据，不能猜测参数。',
-    input:JSON.stringify(input),text:format('bom_accessory_equivalence',choiceSchema),max_output_tokens:1400},'核对外置配件能否直接替换')).value);
+   const evaluate=data=>review?review(data):structuredCall(send,env,signal,{
+    instructions:'previousEngineeringChoice 由 AI 选定。只有 userRequirements 的原话指定了旧品牌或料号才须保留，请指出是哪条要求。依据接收端的兼容条件、用户使用环境和可核实的实际商品判断。旧物的颜色、精确线长、品牌或高于接收端需要的规格仅在影响使用时才是约束。核对实际接头两端、工作范围、供电、安装及随货配套；固定线能直达设备时注明另列线缆可以省去。多型号混售须确认已选 SKU。已证实的给 row 和实际规格。若选项明确是哪款产品而商品页省略了一项决定配合的技术事实，将最值得补查的一项放 needsSourceRow，printedModel 原样摘录实际标题或选项中可识别的产品名/料号，missingFact 只列必要缺项，row 留空。补充资料如有，仅用于与对应 SKU 的技术事实交叉核对，不能证明在售。无这种线索时两个 row 都留空。',
+    input:JSON.stringify(data),text:format('bom_accessory_equivalence',choiceSchema),max_output_tokens:1400},'核对外置配件能否直接替换').then(r=>r.value);
+   const choiceKey='equivalence3:'+start;
+   let choice=state[choiceKey]??await evaluate(input);
+   const maybe=Number.isInteger(choice.needsSourceRow)&&details[choice.needsSourceRow];
+   if(choice.row===null&&maybe&&choice.printedModel&&choice.missingFact&&!Object.hasOwn(state,'document'+start)){
+    const proof=await findConnection(part,{procurement:{offer:maybe}},{printedModel:choice.printedModel,fitReason:choice.missingFact},env,send,signal);
+    state['document'+start]=proof;await save();
+   }
+   const proof=state['document'+start];
+   if(!Object.hasOwn(state,choiceKey)&&choice.row===null&&proof&&maybe?.url===proof.offerUrl){
+    choice=await evaluate({...input,manufacturerEvidence:{row:choice.needsSourceRow,passages:proof.passages.map(({sourceUrl,text})=>({sourceUrl,text}))}});
+   }
    state[choiceKey]=choice;await save();
    const hit=Number.isInteger(choice.row)&&details[choice.row];
    if(!hit||!choice.reason?.trim()||!choice.spec?.trim())continue;
    const {selectedIdentity,orderIdentity,marketLinks,...base}=part;
    replacements.set(partIdentity(part),{...base,model:hit.title.slice(0,175)+' · 淘宝 SKU '+hit.skuId,spec:choice.spec.slice(0,800),
     marketLinks:[hit.url],procurementChannel:'taobao',accessorySubstitution:{oldModel:part.model,url:hit.url,skuId:hit.skuId,
-     evidence:[hit.title,...hit.options],reason:choice.reason}});
+     evidence:[hit.title,...hit.options],reason:choice.reason,...(proof?.offerUrl===hit.url?{connectionDocument:proof}:{})}});
   }
  }
  if(!replacements.size)return null;

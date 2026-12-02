@@ -5,6 +5,7 @@ import {readTechnicalDocument} from './technical-document.mjs';
 import {inspectProductDocument} from './part-visual-reference.mjs';
 import {readProductOffer} from './product-offer-reader.mjs';
 import {createHardwareDocumentReader} from './hardware-document-review.mjs';
+import {recoverSelectionDocument} from './selection-document-recovery.mjs';
 import {modelMention} from './model-spelling.mjs';
 import {format,structuredCall} from './design-review.mjs';
 
@@ -30,7 +31,7 @@ async function getPage(part,record,env,send,signal,fetchSource){
   if(!offer||offer.url!==record.productUrl)return null;
   const passages=['淘宝商品标题 '+offer.title,'本次选定的规格 '+offer.options.join(' · ')];
   const page={url:offer.url,productUrl:offer.url,partial:true,passages,sha256:createHash('sha256').update(JSON.stringify(passages)).digest('hex')};
-  const proof=record.connectionDocument;
+  const proof=record.connectionDocument||record.accessorySubstitution?.connectionDocument;
   if(proof?.offerUrl===offer.url&&proof.skuId===offer.skuId){
    page.origins={};
    for(const row of proof.passages){page.origins[passages.length]={url:row.sourceUrl,sha256:row.sourceSha256};passages.push(row.text);}
@@ -52,23 +53,24 @@ async function getPage(part,record,env,send,signal,fetchSource){
  return {...page,productUrl:record.productUrl};
 }
 
-async function findConnectionDocument(part,record,assessment,env,send,signal){
+export async function findConnectionDocument(part,record,assessment,env,send,signal){
  const offer=record.procurement?.offer,model=assessment.printedModel?.trim();
  if(!model||!offer||![offer.title,...offer.options].some(t=>modelMention(t,model)))return null;
  const question=assessment.fitReason;
- const found=await structuredCall(send,env,signal,{instructions:'根据买家所见标题和规格中实际印出的型号，查该型号的原厂或生产者技术页，核对配合端、接头和随附固定件。网页仅作技术资料；不要查其他购买渠道。打开最多两个相关页面，没有能核对型号的来源给空数组。',
+ const found=await structuredCall(send,env,signal,{instructions:'根据买家所见标题和规格，查同一配置的原厂或生产者技术页，核对配合端和随附固定件。找正式资料使用的产品名或料号 manufacturerModel；国内店铺可能印中文名。网页仅作技术资料。尽可能实际打开两个独立可读来源，可用原厂产品页和规格 PDF；只找到一个就给一个。没有依据给空数组。',
   input:JSON.stringify({model,title:offer.title,variant:offer.options,purpose:part.purpose,question}),
-  text:format('accessory_interface_sources',obj({urls:{type:'array',maxItems:2,items:text}})),
+  text:format('accessory_interface_sources',obj({manufacturerModel:text,urls:{type:'array',maxItems:2,items:text}})),
   tools:[{type:'web_search'}],tool_choice:'required',include:['web_search_call.action.sources'],max_tool_calls:4,max_output_tokens:650
  },'核对该在售配置的接头资料',{nativeWebEvidence:true,retryTruncation:false});
- const seen=new Set(found.webSourceUrls),reader=createHardwareDocumentReader(env,send,signal);
+ const seen=new Set(found.webSourceUrls),reader=recoverSelectionDocument(createHardwareDocumentReader(env,send,signal),env,send,signal);
  for(const url of new Set(found.value.urls)){
   if(!seen.has(url))continue;
-  const result=await reader({model,sourceUrl:url,evidenceScope:'model-interface',requiredInterface:question,
-   projectWork:'核对这个订货配置的连接端和配套结构，仅引用能说明该型号及所需事实的原厂资料。'},seen);
+  const result=await reader({model:found.value.manufacturerModel?.trim()||model,sourceUrl:url,evidenceScope:'model-interface',requiredInterface:question,
+   componentDuty:'买家实际看到的商品名称 '+offer.title+'，所选 SKU 文字 '+offer.options.join(' · ')+'。需要证实此 SKU 与手册中具有该接口的产品和版本相对应；厂家产品名或翻译是线索。通用功率标签或相似外形不足以对应。若手册涵盖多个版本，须能区分该选项，或证明它们在这个接口上完全相同。',
+   projectWork:'核对这个在售配置的连接端、实际接合件和必要工作条件。引用能支撑型号对应和接口的原文。'},seen);
   if(result.status!=='verified')continue;
   const passages=[...new Map([...result.reading.identity,...result.reading.physicalInterface].map(row=>[row.id,row])).values()];
-  if(!passages.some(p=>modelMention(p.text,model)))continue;
+  if(!result.reading.identity.length||!result.reading.physicalInterface.length)continue;
   return {offerUrl:offer.url,skuId:offer.skuId,model,passages};
  }
  return null;

@@ -120,6 +120,7 @@ export async function readDesignRequest(request,env={}){
   throw new DesignInputError('本轮讨论的起始位置无效。');
  const priorMinimum=body.baseDesign?.generation?.designReview?.motion?.required;
  const ctx={action,prompt:prompt.trim(),history,discussionStart,...(validMotionRequirements(priorMinimum)?{previousMotionRequirements:priorMinimum}:{}),images:readImages(body.images),repairCandidate:readRepairCandidate(body.repairCandidate),baseDesign:body.baseDesign==null?null:previousDesign(body.baseDesign)};
+ if(body.procurementMode==='deferred')ctx.procurementMode='deferred';
  if(body.revisionIntake!=null){
   if(body.intake!=null)throw new DesignInputError('一次只能提交一份当前讨论记录。',409);
   try{ctx.intake=await readRevisionIntake(body.revisionIntake,ctx,env);}

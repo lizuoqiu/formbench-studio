@@ -13,6 +13,7 @@ import {galleryAsset,loadSharedProject,mountGallery,shareLink,sharedProjectBar,s
 const $=s=>document.querySelector(s),entry=$('#entry'),project=$('#project');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const providerSelect=$('#run-provider'),modelSelect=$('#run-model'),effortSelect=$('#run-effort');
+const procurementSelect=$('#run-procurement');
 function iterationSelection(input){
   const {provider,...pins}=runSelection(input);
   return {policy:provider,...pins};
@@ -70,12 +71,13 @@ function remember(attachmentsReady){
 }
 function notice(id,msg='',href='',label=''){const el=$(id);if(el)el.innerHTML=msg?`<p class="notice">${esc(msg)} ${href?shopLink(href,label):''}</p>`:''}
 const intakeFragment=new URLSearchParams(location.hash.slice(1));
-const freshIntake=new URLSearchParams(location.search).has('new')||intakeFragment.has('wish')||['provider','model','effort'].some(k=>intakeFragment.has(k));
+const runKeys=['provider','model','effort','procurementMode'];
+const freshIntake=new URLSearchParams(location.search).has('new')||intakeFragment.has('wish')||runKeys.some(k=>intakeFragment.has(k));
 function clearIntakeRoute(){
   const url=new URL(location.href),hash=new URLSearchParams(url.hash.slice(1));
-  if(!url.searchParams.has('new')&&!['provider','model','effort','wish'].some(k=>hash.has(k)))return;
+  if(!url.searchParams.has('new')&&![...runKeys,'wish'].some(k=>hash.has(k)))return;
   url.searchParams.delete('new');
-  for(const k of ['provider','model','effort','wish'])hash.delete(k);url.hash=hash.toString();
+  for(const k of [...runKeys,'wish'])hash.delete(k);url.hash=hash.toString();
   history.replaceState(history.state,'',url);
 }
 let selectedRun=runSelection(Object.fromEntries(intakeFragment));
@@ -114,6 +116,7 @@ function showRunSelection(){
    const unknown=new Option(value+'（当前不可用）',value);unknown.disabled=true;providerSelect.add(unknown);
  }
  providerSelect.value=value;
+ if(procurementSelect)procurementSelect.value=selectedRun.procurementMode||'taobao';
  for(const o of providerSelect.options)if(Object.hasOwn(backendNames,o.value)){
   o.disabled=caps.ai!==undefined&&!canHandOff()&&!caps.designProviders?.some(p=>p.id===o.value);
  }
@@ -143,18 +146,21 @@ function capabilityHint(){
  notice('#entry-notice',local?'生成新方案将在本机工作台继续。':result.error||(!caps.ai?'此设备还没有接好设计服务，可以先查看示例。':caps.intakeResume==='unavailable'?'此服务无法在断线后自动恢复需求讨论。':''));
 }
 providerSelect.addEventListener('change',()=>{
- selectedRun={provider:providerSelect.value};capabilityHint();
+ selectedRun=runSelection({provider:providerSelect.value,procurementMode:selectedRun.procurementMode});capabilityHint();
 });
 modelSelect.addEventListener('change',()=>{
- selectedRun=runSelection({provider:selectedRun.provider,model:modelSelect.value});capabilityHint();
+ selectedRun=runSelection({...selectedRun,model:modelSelect.value,effort:''});capabilityHint();
 });
 effortSelect.addEventListener('change',()=>{
  selectedRun=runSelection({...selectedRun,effort:effortSelect.value});capabilityHint();
 });
+procurementSelect?.addEventListener('change',()=>{
+ selectedRun=runSelection({...selectedRun,procurementMode:procurementSelect.value});capabilityHint();
+});
 window.addEventListener('hashchange',()=>{
  if(entry.hidden||draft)return;
  const link=new URLSearchParams(location.hash.slice(1));
- if(!['provider','model','effort'].some(k=>link.has(k)))return;
+ if(!runKeys.some(k=>link.has(k)))return;
  selectedRun=runSelection(Object.fromEntries(link));capabilityHint();
 });
 function refreshCapabilities(){
@@ -871,11 +877,19 @@ window.matchMedia('(max-width: 760px)').addEventListener('change',()=>{
 async function showProject(d,isSample,record={},newImages=null){if(!d||!Array.isArray(d.parts)||!d.parts.length)throw Error('没有收到可用的零件方案，请换个描述再试。');stopDraft();clearIntakeRoute();iteration=readIteration(record,isSample);generation++;const run=generation;cartVersion++;cartBusy=false;design=structuredClone(d);exampleAsset=record.exampleAsset==='fist-bump'&&iteration.version===1?'fist-bump-v1':fistAsset(record.exampleAsset)||record.exampleAsset==='status-light'?record.exampleAsset:null;
   sharedProject=record.shared||null;savedCadUrl=record.savedCadUrl||null;copyOrigin=record.copyOrigin||null;
   project.dataset.shared=String(!!sharedProject);
+  if(design.generation?.procurementMode==='deferred')iteration.procurementMode='deferred';
   if(sharedProject)history.replaceState(history.state,'',shareLink(sharedProject.entry.slug,sharedProject.selected.version));
   else if(record.exampleRoute)syncExampleUrl(record.exampleRoute.example,record.exampleRoute.version);
   else syncExampleUrl();
   progress();sample=isSample||d.generation?.provider==='sample';projectId=record.id||crypto.randomUUID();projectPrompt=typeof record.prompt==='string'?record.prompt:'';rows=design.parts.map((p,i)=>{const prev=record.selected?.[i],c=prev?.candidate&&productUrl(prev.candidate.url)?prev.candidate:prev?null:sourcedTaobaoOffer(p);return {candidates:c?[c]:[],choice:c?0:-1,manual:c,searchUrl:defaultSearch(p),searching:!c&&!sharedProject&&!['custom','provided','included'].includes(p.kind),serial:0,holdKey:prev?.holdKey||'',holdStatus:prev?.holdStatus||'',included:!['custom','provided','included'].includes(p.kind)&&(prev?.included??true)}});entry.hidden=true;project.hidden=false;$('#back').hidden=false;project.innerHTML=projectWorkspace();
   // Capture this version now, but only list it as saved after its private images commit.
+  if(iteration.procurementMode==='deferred'){
+    for(const row of rows)row.searching=false;
+    $('#shopping-cart').hidden=true;
+    const status=document.createElement('p');status.className='pick-note';
+    status.textContent='采购暂缓 · 还没有核对店铺、价格和库存';
+    $('#shopping-cart').after(status);
+  }
   const photoId=projectId;
   const attachmentsReady=!sample&&newImages?.length?versionImages(photoId,newImages).then(()=>true,()=>false):null;
   if(!sample&&!record.id)remember(attachmentsReady);
@@ -910,6 +924,7 @@ function procurementReference(ref){
 const sharedCatalogNotice=r=>['setup-required','configuration-error','permission-required','login-required','verification-required','browser-attention-required','browser-permission-required'].includes(r.marketStatus);
 function card(i){const p=design.parts[i],r=rows[i],c=selected(r),dims=measure(p);const reference=procurementReference(p.hardwareReference);const status=p.kind==='provided'?'用户自备':p.kind==='included'?'随主件附带':c&&r.holdKey===skuKey(c)?(r.holdStatus==='added'?'已确认加购':'请核对购物车'):r.searching?'查找中':(!c?r.candidates.length?'待选商品':'待选商品':c.skuId&&!c.requiresSelection&&(c.sku||c.options?.length)?'已选规格':'待核对规格');const designMeasures=`<p class="measure">${dims?`${dims.map(esc).join(' × ')} mm · ${sourceText(p.dimensionSource)}`:'暂无尺寸'}${p.dimensionNote?' · '+esc(p.dimensionNote):''}</p>`;
 if(p.kind==='custom')return `<article class="part" data-i="${i}"><div class="part-top"><h3>${esc(p.name)}</h3><span class="qty">× ${esc(p.qty||1)}</span></div><p class="spec">${esc(modelText(p))}</p><details class="hardware-specifications"><summary>加工规格</summary>${designMeasures}<p>${esc(p.spec||'按设计文件询价')}</p></details><p class="pick-note">委托加工 · 从模型的文件列表下载加工包，交给供应商询价。</p></article>`;
+if(iteration.procurementMode==='deferred')return `<article class="part" data-i="${i}"><div class="part-top"><h3>${esc(p.name)}</h3><span class="qty">× ${esc(p.qty||1)}</span></div><p class="spec">${esc(p.model)}</p><p class="pick-note">${esc(p.purpose||'')}</p><details class="hardware-specifications"><summary>用途与规格</summary>${designMeasures}<p>${esc(p.spec)}</p>${reference}</details></article>`;
 const originalSpec=reference?`<p class="spec">${esc(modelText(p))}</p>`:'';
 const edit=sharedProject&&reference
   ?`<details class="hardware-specifications"><summary>尺寸与规格</summary>${originalSpec}${designMeasures}</details>`

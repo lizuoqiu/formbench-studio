@@ -4,8 +4,9 @@ export const backendNames={'openai-api':'OpenAI API','local-codex':'本机 Codex
 export function runSelection(input={}){
  input??={};
  const provider=input.provider??input.policy??'auto';
- if(provider==='local-codex-luna-max')return {provider:'local-codex',model:'gpt-6-luna',effort:'max'};
- const out={provider};
+ const procurement=input.procurementMode==='deferred'?{procurementMode:'deferred'}:{};
+ if(provider==='local-codex-luna-max')return {provider:'local-codex',model:'gpt-6-luna',effort:'max',...procurement};
+ const out={provider,...procurement};
  for(const key of ['model','effort'])if(typeof input[key]==='string'&&input[key])out[key]=input[key];
  return out;
 }
@@ -49,7 +50,7 @@ export function resolveRunSelection(caps,input){
   if(!chosen)return {error:selection.model?'当前服务未提供模型 '+selection.model+' 的可选推理档位。':'请先选择模型，再指定推理档位。'};
   const effort=selection.effort||chosen.defaultEffort;
   if(!chosen.efforts.includes(effort))return {error:chosen.label+' 不支持当前推理档位 '+effort+'。请选择可用档位。'};
-  return {request:{provider:selection.provider,model:chosen.id,effort}};
+  return {request:{...selection,model:chosen.id,effort}};
  }
  return {request:selection};
 }

@@ -6,6 +6,8 @@ import {selectedConnectionDelivery} from './device-connection.mjs';
 import {bindRequirements,transferCoverage} from './design-requirements.mjs';
 import {reviewPackages} from './bom-procurement.mjs';
 import {completeTransferReview} from './transfer-evidence.mjs';
+import {createHardwareDocumentReader} from './hardware-document-review.mjs';
+import {taobaoDetailUrl} from './taobao-catalog.mjs';
 
 const obj=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const number={type:'integer',minimum:0};
@@ -97,15 +99,47 @@ export function reintroducedPurchaseIssues(candidate,report){
   [o.model+' 的用途已由 '+o.suppliedBy+' 随货覆盖；本版又将它计入采购。']:[]);
 }
 
+// Commercial receipts cannot establish a part's function in a design-only review.
+async function reviewTechnicalParts(selection,cache,env,send,signal,options){
+ const reader=createHardwareDocumentReader(env,send,signal);
+ const issues=[],checks=[];
+ const usable=s=>s?.status==='verified'&&s.sourceSha256&&s.reading?.decision==='supported'&&
+  s.reading.identity?.length&&s.reading.physicalInterface?.length&&!taobaoDetailUrl(s.sourceUrl);
+ for(const [partIndex,part] of selection.parts.entries()){
+  if(!Number.isSafeInteger(part.qty)||part.qty<1)issues.push(part.model+' 的设计用量应为正整数。');
+  if(!buy(part))continue;
+  const key=partIdentity(part),record=cache[key];
+  const sources=selection.moduleEvidence.sources.filter(s=>s.partIndex===partIndex&&partIdentity(s)===key&&usable(s));
+  if(!sources.length&&record?.identityStatus==='matched'&&record.sourceUrl&&!taobaoDetailUrl(record.sourceUrl)){
+   const claim={model:part.model,orderIdentity:part.selectedIdentity,evidenceScope:'model-interface',
+    sourceUrl:record.sourceUrl,interfaceQuote:record.sourceQuote,interfaceDescription:part.spec,
+    componentDuty:part.purpose,projectWork:'核对该型号承担用途所需的物理接口、额定值及一体配件。库存和店铺套餐暂缓。'};
+   const scope=JSON.stringify(claim);
+   if(record.technicalReview?.scope!==scope||!usable(record.technicalReview.receipt)){
+    const receipt=await reader(claim,new Set([record.sourceUrl]));
+    record.technicalReview={scope,receipt};
+    await options.onCheckpoint?.('technicalPart');
+   }
+   sources.push(record.technicalReview.receipt);
+  }
+  const ok=record?.identityStatus!=='mismatch'&&sources.length>0&&sources.every(usable);
+  if(!ok)issues.push(part.model+' 缺少已核实的型号或接口资料。'+(sources[0]?.detail||''));
+  checks.push({partIndex,model:part.model,status:ok?'verified':'unconfirmed',
+   sources:sources.filter(usable).map(r=>({sourceUrl:r.sourceUrl,sourceSha256:r.sourceSha256,reason:r.reading.reason}))});
+ }
+ return {issues,checks};
+}
+
 export async function prepareBomHandoff(selection,cache,env,send,signal,options={}){
  const intake=selection.intake;
  if(!intake||!selection.moduleEvidence?.review)return {selection,report:null};
  const saved=options.checkpoint||{};
+ const deferred=env.FORMBENCH_PROCUREMENT_CHANNEL==='deferred';
  async function step(name,run){
   if(saved[name]===undefined){saved[name]=await run();await options.onCheckpoint?.(name);}
   return saved[name];
  }
- if(selection.parts.filter(buy).some(p=>cache[partIdentity(p)]?.procurement)){
+ if(!deferred&&selection.parts.filter(buy).some(p=>cache[partIdentity(p)]?.procurement)){
   const receipts=JSON.stringify(selection.parts.filter(buy).map(p=>{const r=cache[partIdentity(p)]?.procurement;return [p.model,p.qty,r?.checkedAt,r?.status,r?.offer?.url,r?.offer?.quantity];}));
   if(saved.taobaoReceipts!==receipts){
    delete saved.packages;
@@ -117,17 +151,19 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
  if(saved.packages&&!saved.packages.connections&&selection.parts.some(p=>p.accessorySubstitution))delete saved.packages;
  const architecture=await step('architecture',()=>bindLegacyMembers(selection,cache,env,send,signal,options.assessMembers));
  const original={...selection,architecture};
- const packages=await step('packages',()=>reviewPackages(original,cache,env,send,signal,options));
+ const packages=deferred?{issues:[],stock:[],removals:[]}:await step('packages',()=>reviewPackages(original,cache,env,send,signal,options));
  let s=reconcileSelection(original,packages);
- const transferScope=JSON.stringify([s.parts.map(p=>[partIdentity(p),p.qty,p.selectedIdentity?.orderCode]),
+ const transferScope=JSON.stringify([deferred,s.parts.map(p=>[partIdentity(p),p.qty,p.selectedIdentity?.orderCode]),
   s.moduleEvidence.sources.map(v=>[v.partIndex,v.sourceUrl,v.sourceSha256,v.documentIdentity?.orderCode]),
   s.moduleEvidence.review.wirelessChecks,s.requirementPlan]);
  if(saved.transferScope!==transferScope){delete saved.transfers;saved.transferScope=transferScope;}
  const transfers=await step('transfers',()=>completeTransferReview(s,intake,cache,env,send,signal));
  s={...s,moduleEvidence:{...s.moduleEvidence,sources:[...s.moduleEvidence.sources,...transfers.additional],transferProofs:transfers.proofs}};
- const issues=[...(inspectArchitecture(s.architecture,s.parts)?.issues||[])];
+ const technical=deferred?await reviewTechnicalParts(s,cache,env,send,signal,options):null;
+ const issues=[...inspectArchitecture(s.architecture,s.parts).issues,...(technical?.issues||[])];
+ if(s.moduleEvidence.review.verdict!=='accept')issues.push('整套模块的分工与接口尚未通过选型复核。');
  const orderingIssues=[...packages.issues];
- for(const p of s.parts.filter(buy)){
+ for(const p of deferred?[]:s.parts.filter(buy)){
   const r=cache[partIdentity(p)];
   if(r?.procurement){
    if(r.procurement.status!=='matched')orderingIssues.push(p.model+'：'+r.procurement.reason);
@@ -160,7 +196,8 @@ export async function prepareBomHandoff(selection,cache,env,send,signal,options=
  const omitted=packages.removals.map(r=>({model:original.parts[r.partIndex].model,qty:original.parts[r.partIndex].qty,
   suppliedBy:original.parts[r.suppliedBy].model,reason:r.reason,evidence:r.evidence}));
  const stock=packages.stock.filter(r=>!packages.removals.some(o=>o.partIndex===r.partIndex)).map(r=>({model:original.parts[r.partIndex].model,status:r.status,evidence:r.evidence}));
- const report={stage:'sourced-bom',cadReadiness:issues.length?'needs-repair':'ready',procurementReadiness:issues.length||orderingIssues.length||stock.some(r=>r.status!=='in-stock')?'needs-confirmation':'sources-in-stock',
+ const report={stage:'sourced-bom',cadReadiness:issues.length?'needs-repair':'ready',procurementReadiness:deferred?'deferred':issues.length||orderingIssues.length||stock.some(r=>r.status!=='in-stock')?'needs-confirmation':'sources-in-stock',
+  ...(technical?{technicalParts:technical.checks}:{}),
   cadVerification:'not-performed',terminalVerification:'not-tested',physicalVerification:'not-tested',requirements:checks,
   issues:unique(issues),orderingIssues,stock,omitted,accessoryConnections:packages.connections||[],checkedAt:new Date().toISOString()};
  return {selection:{...s,architectureIssues:inspectArchitecture(s.architecture,s.parts).issues},boundSelection:original,report};
