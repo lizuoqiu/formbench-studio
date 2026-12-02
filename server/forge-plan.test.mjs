@@ -130,7 +130,7 @@ test('editable assembly attaches only the moving body to a native linear joint',
 test('installed research ForgeCAD produces a measured through-hole and reference geometry',
   {skip:process.env.FORGECAD_RESEARCH_AUTOMATION!=='true'||!process.env.FORGECAD_BIN},
   async()=>{
-    const result=await forgePlan(req({cadPlan:plan,engine:'forgecad'}),process.env);
+    const result=await forgePlan(req({cadPlan:plan,engine:'forgecad'}),{FORGECAD_RESEARCH_AUTOMATION:'true',FORGECAD_BIN:process.env.FORGECAD_BIN});
     const json=await result.json();assert.equal(result.status,200,json.error);
     assert.equal(json.engine,'ForgeCAD CLI 0.8.2');
     const shell=summary(json.bodies[0].stlBase64),reference=summary(json.bodies[1].stlBase64);

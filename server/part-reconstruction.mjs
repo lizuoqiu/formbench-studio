@@ -68,7 +68,7 @@ export async function reconstructParts(parts,cache,env,send,signal,progress=asyn
         delete record.reconstructionDraft;
         delete record.reconstructionPrior;
         await progress({stage:'reconstructing',partName:part.name,message:part.name+' 的独立模型已编译',record});break;
-      }catch(e){signal.throwIfAborted();if(['api-rate-limit','local-codex-unavailable'].includes(e.actionRequired)){actionError??=e;return;}error=e.message;record.reconstructionError=error;if(e.partialOutput)record.reconstructionDraft=e.partialOutput;if(e.actionRequired==='api-billing')actionError=e;await progress({stage:'reconstructing',partName:part.name,message:actionError?'额度不足，已保存 '+part.name+' 的模型进度':'正在修正 '+part.name+' 的独立模型',record});if(actionError)break;}
+      }catch(e){signal.throwIfAborted();if(['api-rate-limit','local-codex-unavailable','cad-runtime'].includes(e.actionRequired)){actionError??=e;return;}error=e.message;record.reconstructionError=error;if(e.partialOutput)record.reconstructionDraft=e.partialOutput;if(e.actionRequired==='api-billing')actionError=e;await progress({stage:'reconstructing',partName:part.name,message:actionError?'额度不足，已保存 '+part.name+' 的模型进度':'正在修正 '+part.name+' 的独立模型',record});if(actionError)break;}
     }
   }}
   await Promise.all(Array.from({length:Math.min(hasLocalCodex(env)?1:3,parts.length)},run));

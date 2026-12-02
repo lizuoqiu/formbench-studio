@@ -79,6 +79,9 @@ export async function compileWithForge(plan,env,mode,requestSignal,onProgress) {
     await writeFile(join(dir,'forgecad.json'),'{}');
     const childEnv = Object.fromEntries(['PATH','HOME','TMPDIR','TEMP','SystemRoot','USERPROFILE','FORGECAD_TOKEN']
       .filter(key=>env[key]).map(key=>[key,env[key]]));
+    // The official research CLI starts via /usr/bin/env node. A job-scoped
+    // environment can omit PATH even when this server runs under Homebrew.
+    if(mode==='research'&&!childEnv.PATH)childEnv.PATH=dirname(process.execPath);
     const options = {cwd:dir,env:childEnv,signal,maxBuffer:256*1024,killSignal:'SIGKILL'};
     let version;
     if (mode === 'research') {
@@ -111,6 +114,8 @@ export async function compileWithForge(plan,env,mode,requestSignal,onProgress) {
     if (e.status) {e.message=currentBody+e.message;throw e;}
     if (/not (?:logged|signed) in|log[ -]?in required|please (?:log|sign) in|forgecad login|requires authentication/i.test(String(e.stderr)))
       throw failure('ForgeCAD CLI 需要登录。请先使用本机 ForgeCAD 账户登录，再重新计算。',503);
+    if (e.code===127&&/\bnode\b.*(?:not found|no such file)/i.test(String(e.stderr)))
+      throw Object.assign(failure('ForgeCAD 找不到本机 Node 运行环境。请修复运行路径，再用同一份模型重试。',503),{actionRequired:'cad-runtime'});
     if (e.code === 'ENOENT') throw failure('找不到 ForgeCAD 可执行文件或预期的 STL 输出，请检查本机安装。',503);
     throw failure(currentBody+'ForgeCAD 无法完成实体导出，请检查设计特征与本机运行配置。',422);
   } finally {

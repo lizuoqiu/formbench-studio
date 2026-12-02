@@ -583,6 +583,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     return reply({error:message,retryable,...(error.rateLimited?{rateLimited:true}:{}),
       ...(retryable?{reason:error.reason}:{actionRequired:error.actionRequired,quotaExhausted:error.quotaExhausted===true})},retryable?504:424);
   }
+  if(error.actionRequired==='cad-runtime')return reply({error:error.message,actionRequired:error.actionRequired,retryable:false},503);
   if(error.actionRequired==='api-rate-limit')return reply({error:error.message,actionRequired:error.actionRequired,retryable:false},429);
   if(error.actionRequired==='api-billing'){if(workflow)workflow.state.billingRequired=true;return reply({error:discussing?'OpenAI API 额度不足或已达用量上限。恢复额度后可重新提交讨论。':error.message,actionRequired:error.actionRequired,retryable:false},402);}
   if(error.actionRequired==='independent-hardware')return reply({error:error.message,actionRequired:error.actionRequired,retryable:false},422);
