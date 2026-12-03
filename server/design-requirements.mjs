@@ -176,10 +176,17 @@ function assessTransfers(binding,reviews){
   throw Error('需求 '+binding.requirementId+' 的终端传输复核缺少、重复或多出记录。');
  return expected.map(transfer=>{
   const review=reviews.find(r=>r?.transferId===transfer.transferId);
-  if(!review||!['documented','conditional','insufficient'].includes(review.status)||!clean(review.reason)||
-     !Array.isArray(review.evidenceIds)||review.evidenceIds.some(id=>!clean(id))||typeof review.pendingCheck!=='string'||
-     review.status==='conditional'&&!clean(review.pendingCheck))
-   throw Error('终端传输 '+transfer.transferId+' 缺少本版设计判定、依据或待核实的条件。');
+  const invalid=!review?['transferId']:[
+   !['documented','conditional','insufficient'].includes(review.status)&&'status',
+   !clean(review.reason)&&'reason',
+   (!Array.isArray(review.evidenceIds)||review.evidenceIds.some(id=>!clean(id)))&&'evidenceIds',
+   (typeof review.pendingCheck!=='string'||review.status==='conditional'&&!clean(review.pendingCheck))&&'pendingCheck'
+  ].filter(Boolean);
+  // Preserve other findings and fail this transfer closed. Retrying the whole
+  // review as a service outage hides assembly defects behind one bad field.
+  if(invalid.length)return {...transfer,deviceVerification:'not-tested',
+   finalDesign:{status:'insufficient',evidence:[],pendingCheck:'',
+    reason:'请复核终端传输 '+transfer.transferId+' 的字段 '+invalid.join(', ')+'。'}};
   const evidence=binding.availableEvidence.filter(e=>review.evidenceIds.includes(e.id));
   let status=review.status,reason=review.reason;
   if(!transferCoverage(binding,transfer,review.evidenceIds)){

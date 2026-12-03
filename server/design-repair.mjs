@@ -41,7 +41,8 @@ function repairContext(ctx,state,candidate){
   const verificationIds=new Set((requirementAcceptance||[]).filter(row=>row.designStatus==='needs-repair').map(row=>row.requirementId));
   const provided=new Set((selection.modulePlan?.coreParts||[]).filter(part=>part.use==='user-provided').map(part=>part.partIndex));
   for(const row of selection.requirementPlan||[])if(row.partIndices.some(i=>provided.has(i)))verificationIds.add(row.requirementId);
-  return {...(ctx.intake?{intake:ctx.intake,requirementPlan:selection.requirementPlan,requirementAcceptance,
+  return {deliveryBaseline:state.deliveryBaseline,previousAssemblyFit:state.rounds?.at(-1)?.geometry?.assemblyFit,
+    ...(ctx.intake?{intake:ctx.intake,requirementPlan:selection.requirementPlan,requirementAcceptance,
     requirementEvidence:requirementUserEvidence(ctx,ctx.intake.requirements.filter(r=>verificationIds.has(r.id)))}:{userStatements}),priorSelection:{name:selection.name,summary:selection.summary,modulePlan:selection.modulePlan,
     moduleEvidence:selection.moduleEvidence,requirementBasis:selection.requirementBasis,
     coreModelsMissingFromDraft:candidate?.parts?[...core].filter(key=>!installed.has(key)):[]},moduleSources,productDelivery:delivery};

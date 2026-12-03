@@ -31,9 +31,9 @@ export async function reconcilePartModels(draft,{state,ctx,instructions,env,send
   if(!issues.length)break;
   await progress({stage:'aligning',attempt:current.attempt,message:'正在按真实部件模型修订安装尺寸与位置'});
   const result=await revise(current.value,{instructions:instructions+'\n当前是逐件资料更新后的装配对齐。以已编译的独立模型及原厂模型的原生尺寸和基准为依据，增量修改受影响的零件尺寸、实例或分件锚点、旋转、孔位、邻接结构和关联引用。不得缩放采购件、删掉实例或改成不展示来绕过检查。保留未受影响的内容，不额外增加功能或配套结构。',
-   input:JSON.stringify({...(ctx.intake?{intake:ctx.intake,requirementPlan:state.selection?.requirementPlan}:{goal:ctx.prompt,conversation:ctx.history}),architecture:state.selection?.architecture,rejectedDraft:current.value,issues,
+   input:JSON.stringify({deliveryBaseline:state.deliveryBaseline,...(ctx.intake?{intake:ctx.intake,requirementPlan:state.selection?.requirementPlan}:{goal:ctx.prompt,conversation:ctx.history}),architecture:state.selection?.architecture,rejectedDraft:current.value,issues,
     selectedParts:sourcesForModel(current.value.parts,current.value.parts.map(p=>state.sources[partIdentity(p)]))}),
-   max_output_tokens:state.revisionOutputBudget||state.assemblyOutputBudget||65536},send,env,signal);
+   max_output_tokens:state.revisionOutputBudget||state.assemblyOutputBudget||65536},send,env,signal,{deliveryBaseline:state.deliveryBaseline});
   current={...current,value:result.value,alignments:[...(current.alignments||[]),{issues,revision:result.revision,...responseProvenance(result)}]};
   state.draft=current;
   await progress({stage:'aligning',attempt:current.attempt,message:'装配修改已保存，正在核对受影响的部件'});

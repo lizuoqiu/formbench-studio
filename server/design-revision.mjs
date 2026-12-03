@@ -1,4 +1,5 @@
 import {structuredCall,format,addModelData,ModelStageError} from './design-review.mjs';
+import {inspectDeliveryBaseline} from './design-deliverables.mjs';
 
 // Every existing design is revised in place. Size does not decide whether
 // previously correct geometry, part choices and references should be retained.
@@ -51,13 +52,21 @@ export function applyDesignRevision(base,revision){
  return result;
 }
 
-export async function reviseAssembly(base,body,send,env,signal,{timeoutMs=3600000,hasImages=false}={}){
+export async function reviseAssembly(base,body,send,env,signal,{timeoutMs=3600000,hasImages=false,deliveryBaseline}={}){
  let input=body.input;
  for(let attempt=1;attempt<=2;attempt++){
   const result=await structuredCall(send,env,signal,{...body,instructions:body.instructions+'\n'+guidance,input,
    text:format('hardware_design_revision',schema)},'装配增量修订',{timeoutMs,hasImages,retryTruncation:false});
-  try{return {...result,value:applyDesignRevision(base,result.value),revision:{...result.value,attempts:attempt}};}
+  try{
+   const value=applyDesignRevision(base,result.value);
+   if(deliveryBaseline){
+    const report=inspectDeliveryBaseline(deliveryBaseline,value);
+    if(report.issues.length)throw Object.assign(new Error(report.issues.join(' ')),{actionRequired:'delivery-scope'});
+   }
+   return {...result,value,revision:{...result.value,attempts:attempt}};
+  }
   catch(error){
+   if(attempt===2&&error.actionRequired==='delivery-scope')throw error;
    if(attempt===2)throw new ModelStageError('装配修订操作无法应用：'+error.message);
    input=addModelData(body.input,{invalidRevision:result.value,applicationError:error.message,
     task:'操作未能应用，原始设计没有改变。根据错误修正操作，返回针对同一 rejectedDraft 的完整修订操作列表。'});

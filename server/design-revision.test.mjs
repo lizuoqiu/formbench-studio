@@ -2,6 +2,7 @@ import {fixtureProductDelivery} from './test-fixtures/design-review.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyDesignRevision,needsIncrementalRevision,reviseAssembly} from './design-revision.mjs';
+import {createDeliveryBaseline} from './design-deliverables.mjs';
 import {design,normalizeDesign} from './design.mjs';
 import {validateCadPlan,MAX_CAD_BODIES,MAX_CAD_FEATURES} from '../cad-plan.js';
 import {cleanPlacements} from '../project-layout.js';
@@ -19,6 +20,20 @@ const op=(op,path,value)=>({op,path,valueJson:op==='remove'?null:JSON.stringify(
 const revision=operations=>({summary:'调整固定片',operations});
 const env={OPENAI_API_KEY:'fixture',OPENAI_MODEL:'fixture-model'};
 const completed=value=>Response.json({model:'fixture-snapshot',reasoning:{effort:'max'},status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
+
+test('scope-changing repair is retried against the same original then paused if it still drops a required unit',async()=>{
+ const base=fixture(2);
+ const baseline=createDeliveryBaseline({parts:base.parts});
+ let calls=0;
+ const reply=async()=>{
+  calls++;
+  return completed(revision([op('replace','/parts/0/qty',1)]));
+ };
+ await assert.rejects(reviseAssembly(base,{instructions:'fixture',input:'baseline'},reply,env,
+  new AbortController().signal,{deliveryBaseline:baseline}),e=>e.actionRequired==='delivery-scope');
+ assert.equal(calls,2);
+ assert.equal(base.parts[0].qty,2);
+});
 
 test('model-authored operations preserve the original and untouched geometry, then receive normal design validation',()=>{
  const base=fixture(2),before=structuredClone(base);
