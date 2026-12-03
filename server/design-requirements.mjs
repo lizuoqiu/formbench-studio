@@ -169,13 +169,15 @@ export function transferCoverage(binding,transfer,evidenceIds){
  return covered&&coversBoard&&new Set(evidenceIds).size===evidence.length;
 }
 
-function assessTransfers(binding,reviews){
+function assessTransfers(binding,reviews,gaps){
  const expected=list(binding.routeAssessments).flatMap(r=>r.platformRoles.transfers);
- if(!expected.length&&!list(reviews).length)return [];
- if(!Array.isArray(reviews)||reviews.length!==expected.length||new Set(reviews.map(r=>r?.transferId)).size!==expected.length)
-  throw Error('需求 '+binding.requirementId+' 的终端传输复核缺少、重复或多出记录。');
+ const submitted=list(reviews);
+ const known=new Set(expected.map(t=>t.transferId));
+ if(submitted.some(r=>!known.has(r?.transferId)))
+  gaps.push('需求 '+binding.requirementId+' 的终端传输复核多出了未列入本项的 transferId。');
  return expected.map(transfer=>{
-  const review=reviews.find(r=>r?.transferId===transfer.transferId);
+  const matching=submitted.filter(r=>r?.transferId===transfer.transferId);
+  const review=matching.length===1?matching[0]:null;
   const invalid=!review?['transferId']:[
    !['documented','conditional','insufficient'].includes(review.status)&&'status',
    !clean(review.reason)&&'reason',
@@ -232,7 +234,7 @@ export function assessRequirements(bindings,assessments){
    const status=check.status==='sufficient'&&binding.hardwareBoundary.requiresTargetCheck?'conditional-access':check.status;
    hardwareCheck={status,reason:check.reason,evidence:cited.map(e=>e.id),deviceVerification:'not-tested'};
   }
-  const transfers=assessTransfers(binding,assessment.transferChecks);
+  const transfers=assessTransfers(binding,assessment.transferChecks,gap);
   for(const t of transfers)if(t.finalDesign.status==='insufficient')gap.push(t.transferId+' '+t.finalDesign.reason);
   const outcomeReviews=routeAssessments.filter(r=>r.userOutcome).map(({routeId,userOutcome})=>({routeId,...userOutcome}));
   for(const outcome of outcomeReviews){

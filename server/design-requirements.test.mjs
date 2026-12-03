@@ -220,7 +220,12 @@ test('a final requirement receipt separates the intended experience from each di
  assert.equal(transfers[0].finalDesign.evidence[0].detail.sourceUrl,doc.sourceUrl);
  assert.equal(transfers[1].finalDesign.evidence[0].detail.origin,'signed-route');
  assert.equal(transfers[1].requiredCapability,output.requiredCapability);
- assert.throws(()=>assessRequirements(bindings,[{...review,transferChecks:[checkTransfer(0)]}]),/终端传输/);
+ for(const rows of [[checkTransfer(0)],[checkTransfer(0),checkTransfer(1),checkTransfer(1)]]){
+  const [incomplete]=assessRequirements(bindings,[{...review,transferChecks:rows}]);
+  assert.equal(incomplete.designStatus,'needs-repair');
+  assert.deepEqual(incomplete.platformRoles.transfers[0].finalDesign,transfers[0].finalDesign);
+  assert.equal(incomplete.platformRoles.transfers[1].finalDesign.status,'insufficient');
+ }
  for(const invalid of [{status:'conditional',pendingCheck:''},{transferId:'unknown'}]){
   const [failed]=assessRequirements(bindings,[{...review,transferChecks:[checkTransfer(0),{...checkTransfer(1),...invalid}]}]);
   assert.equal(failed.designStatus,'needs-repair');
