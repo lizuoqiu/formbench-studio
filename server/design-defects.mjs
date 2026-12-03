@@ -153,7 +153,12 @@ export function advanceDefects({previous=[],reviewFindings,machine,attempt,candi
     let route=f.route;
     if(gate)route=gate.route==='review'?'evidence':gate.route;
     else if(route==='platform')route='evidence';
-    observe({...f,source:'review',route,...(gate?{capabilityVerdict:gate}:{})},f.priorId);
+    const observation={...f,source:'review',route,...(gate?{capabilityVerdict:gate}:{})};
+    if(byId.get(f.priorId)?.source==='check'){
+      // Only the repeated machine check can close its issue. Keep a new
+      // negative review finding independently, even if the reviewer cites it.
+      if(f.disposition!=='resolved')observe({...observation,priorId:''});
+    }else observe(observation,f.priorId);
   }
   for(const row of ledger){
     if(row.status!=='open'||seen.has(row.id))continue;

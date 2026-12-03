@@ -7,6 +7,16 @@ import {advanceDefects,machineFindings} from './design-defects.mjs';
 import {capabilityPreflight} from './design-capabilities.mjs';
 import {designJobs} from './design-jobs.mjs';
 
+test('review citations to a machine issue cannot close it or discard independent failures',()=>{
+ const machine=machineFindings(['装入路径受阻'],'definition',candidate);
+ const previous=run({machine}).ledger;
+ const cited={...finding,priorId:previous[0].id};
+ const result=run({previous,attempt:2,machine,reviewFindings:[{...cited,disposition:'resolved'},cited]});
+ assert.deepEqual(result.delta.closed,[]);
+ assert.equal(result.ledger.filter(x=>x.status==='open').length,2);
+ assert.deepEqual(result.ledger.map(x=>x.source),['check','review']);
+});
+
 const candidate={parts:[{name:'电机',model:'M1'},{name:'盖板',model:'L1'}],cadPlan:{bodies:[{partIndex:0,name:'电机壳体',features:[]},{partIndex:1,name:'盖板',features:[]}]}};
 const finding={check:'motor.output',subject:'joint-2',priorId:'',area:'mechanism',description:'从动端未随动',evidence:'输出与壳体引用同一运动组',acceptance:'壳体固定、输出端随动',
   route:'design',capability:'',disposition:'open',partIndices:[0],bodyIndices:[0],basis:'geometry'};
