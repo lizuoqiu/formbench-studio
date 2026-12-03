@@ -493,14 +493,10 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
      if(requiresTwoPiecePrint(deliveryBaseline)&&!deliveryReport.issues.length){
       const {reviewCompiledAssembly,reviewPrintAcceptance}=await import('./print-acceptance.mjs');
       geometry.closedAssembly=await reviewCompiledAssembly(candidate,compiled,{signal});
-      definitionIssues.push(...geometry.closedAssembly.issues);
-      if(geometry.closedAssembly.status==='verified'&&geometry.assemblyFit?.status==='nominal-pass'){
-       geometry.printAcceptance=await reviewPrintAcceptance(candidate,compiled,env,{signal,requireTwoPieceEnclosure:true,closedAssembly:geometry.closedAssembly});
-       if(geometry.printAcceptance.status==='unavailable')
-        return reply({paused:true,actionRequired:'print-check',error:geometry.printAcceptance.reason},202);
-       if(geometry.printAcceptance.status!=='verified')
-        definitionIssues.push(...(geometry.printAcceptance.issues?.length?geometry.printAcceptance.issues:['两件式打印包的网格与切片仍待通过。']));
-      }
+      geometry.printAcceptance=await reviewPrintAcceptance(candidate,compiled,env,{signal,requireTwoPieceEnclosure:true,closedAssembly:geometry.closedAssembly});
+      definitionIssues.push(...new Set([...geometry.closedAssembly.issues,...geometry.printAcceptance.issues]));
+      if(geometry.printAcceptance.status==='unavailable'&&!definitionIssues.length)
+       return reply({paused:true,actionRequired:'print-check',error:geometry.printAcceptance.reason},202);
      }
      visuals=await designVisuals(candidate,compiled,env);state.visuals=visuals;geometry.visualViews=visuals.map(v=>({name:v.name,scope:v.scope,bodyCount:v.bodyCount}));
      if(workflow.checkBrowser)geometry.browserPreview=await workflow.checkBrowser(candidate,state.compiled,signal);}
