@@ -23,6 +23,40 @@ export function geometryForModel(geometry){
 export const reconstructedPartsInput='当 reconstructedParts 含 models 和 placements 时，每条安装位置的 modelIndex 指向 models 的零基索引，bodyIndex 仍对应当前 CAD。worldDatums 与该模型的局部 datums 按数组索引一一对应。';
 export const cadFeatureTupleInput='candidate 中的 CAD features 可按 [op, shape, sizeMm, centerMm, rotationDeg] 五项数组表示。顺序与原实体逐项相同，rotationDeg 的 null 表示该图元未声明旋转。零件、实体和特征的索引不变。';
 
+// Derive this from the saved round so a resumed patch sees the same measurements
+// even when its previously checkpointed repair plan only contains prose.
+export function mechanicalRepairEvidence(round){
+  const {deliverables,assemblyFit,closedAssembly,printAcceptance,reconstructedParts}=round?.geometry||{};
+  if(!deliverables&&!assemblyFit&&!closedAssembly&&!printAcceptance)return undefined;
+  const evidence={attempt:round.attempt};
+  if(deliverables)evidence.deliverables={checked:deliverables.checks?.length,issues:deliverables.issues};
+  if(assemblyFit){
+    const rows=assemblyFit.rows?.filter(row=>row.issues?.length)||[];
+    const bodies=new Set(rows.flatMap(row=>row.bodyIndices||[]));
+    evidence.assemblyFit={status:assemblyFit.status,issues:assemblyFit.issues,rows};
+    const datums=(reconstructedParts||[]).filter(part=>bodies.has(part.bodyIndex)&&part.datums?.length)
+      .map(({bodyIndex,datums})=>({bodyIndex,datums:datums.map(({name,positionWorldMm,axisWorld,basis})=>
+        ({name,positionWorldMm,axisWorld,basis}))}));
+    if(datums.length)evidence.assemblyFit.installedDatums=datums;
+    if(rows.length&&round.candidate?.cadPlan?.fitChecks?.some(check=>check.portAccess?.length))
+      evidence.assemblyFit.offsetConvention='insertionOffsetMm、lidOffsetMm 和 approachMm 是从终点退至起点的装配坐标位移，单位为毫米。插头起点中心 = centerMm + approachMm。';
+  }
+  if(closedAssembly){
+    const {status,toleranceMm3,pairs,issues}=closedAssembly;
+    evidence.closedAssembly={status,toleranceMm3,checkedPairs:pairs?.length,
+      intersections:pairs?.filter(pair=>pair.volumeMm3>toleranceMm3),issues};
+  }
+  if(printAcceptance){
+    const {status,slicer,files,reason,issues}=printAcceptance;
+    const closedIssues=new Set(closedAssembly?.issues);
+    evidence.printAcceptance={status,slicer,reason,issues:issues?.filter(issue=>!closedIssues.has(issue)),
+      files:files?.map(({file,bodies,solid,slicing})=>({file,bodies,
+        solid:solid?.status==='verified'?{status:solid.status}:solid,
+        slicing:slicing?.status==='verified'?{status:slicing.status}:slicing}))};
+  }
+  return evidence;
+}
+
 // The sourcing display note repeats the same leading evidence already in
 // geometryReference. Keep the evidence and any additional note in model input.
 export function candidateForModel(candidate){

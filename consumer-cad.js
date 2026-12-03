@@ -218,8 +218,12 @@ export function declaredHomeCamera(concept,motions=[]){
  return {yaw:Math.hypot(dx,dy)>.01?Math.atan2(dx,dy)-.49:-.64,pitch:.32};
 }
 
-export function declaredExplosionOffset(item,concept){
+export function declaredExplosionOffset(item,concept,fitChecks=[]){
  if(!item.placed||item.kind!=='printed')return [0,0,0];
+ const closures=fitChecks.filter(f=>f.lidBodyIndices?.length);
+ const lid=closures.find(f=>f.lidBodyIndices.includes(item.bodyIndex));
+ if(lid)return lid.lidOffsetMm||lid.insertionOffsetMm;
+ if(closures.some(f=>f.housingBodyIndices.includes(item.bodyIndex)))return [0,0,0];
  const bounds=meshBounds(item.meshes),center=bounds.min.map((n,k)=>item.positionMm[k]+(n+bounds.max[k])/2),origin=concept.bounds.min.map((n,k)=>(n+concept.bounds.max[k])/2);
  const delta=center.map((n,k)=>(n-origin[k])/Math.max(1,concept.sizeMm[k]));
  const axis=delta.reduce((best,n,k)=>Math.abs(n)>Math.abs(delta[best])?k:best,0),length=Math.max(22,Math.max(...concept.sizeMm)*.38);
@@ -663,7 +667,7 @@ export function mountConsumerCad(container,design,options={}){
    function place(item,layer){
     const key=String(item.partIndex),enabled=visible(key,parts[item.partIndex].name);
     const show=enabled&&(key===selectedPart||!closedExterior||closedExterior.has(item));
-    const offset=mode==='open'?declaredExplosionOffset(item,concept).map((v,k)=>item.positionMm[k]+v):bodyPose(item,motions,motionProgress);
+    const offset=mode==='open'?declaredExplosionOffset(item,concept,activePlan.fitChecks).map((v,k)=>item.positionMm[k]+v):bodyPose(item,motions,motionProgress);
     bodyOffsets.set(item.bodyIndex,offset.map((value,k)=>value-item.positionMm[k]));
     const range=motions.find(motion=>motion.movingBodyIndices.includes(item.bodyIndex));
     for(const mesh of item.prepared){

@@ -13,6 +13,39 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const request=(path,body)=>new Request('http://localhost/api/design-jobs'+path,{method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
 const finishedRound={attempt:6,issues:['安装仍有干涉。']};
 
+test('opt-in fabrication retry isolates machine checks, saved mesh and log from the product review',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'formbench-fabrication-retry-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={FORMBENCH_JOB_DIR:dir,FORMBENCH_DEBUG:'1',FORMBENCH_DEBUG_DIR:join(dir,'logs')};
+ const id=randomUUID(),folder=join(dir,id),raw={parts:[{kind:'purchase'}],cadPlan:{bodies:[{name:'existing'}]}};
+ const fullRound={attempt:3,issues:['firmware unresolved'],issueDelta:{decision:'replan',openCount:18}};
+ const state={candidate:raw,lastDraft:raw,nextAttempt:4,rounds:[fullRound],issues:fullRound.issues,sources:{},
+  selection:{parts:raw.parts},deliveryBaseline:{housings:[{pieces:2}]},bomHandoff:{cadReadiness:'ready'}};
+ const job={id,status:'paused',input:{prompt:'Two-piece enclosure'},progress:{stage:'paused'},state};
+ await mkdir(folder);await writeFile(join(folder,'job.json'),JSON.stringify(job));await writeFile(join(folder,'cad.json'),'PRODUCT-MESH');
+ const run=async(_r,_env,_send,w)=>{
+  assert.equal(w.scope,'fabrication');assert.deepEqual(w.state.draft.value,raw);
+  assert.equal(w.state.stopAfterAttempt,8);assert.deepEqual(w.state.rounds,[]);assert.deepEqual(w.state.issues,[]);
+  w.state.rounds.push({attempt:3,issues:['interference']});w.state.nextAttempt=4;w.state.compiled={engine:'fixture'};
+  await w.progress({stage:'repairing',attempt:3});
+  return Response.json({paused:true,actionRequired:'fabrication-review',error:'inspection checkpoint'},{status:202});
+ };
+ assert.equal((await designJobs(request('/'+id+'/retry',{scope:'other'}),env,{run})).status,400);
+ assert.equal((await designJobs(request('/'+id+'/retry',{scope:'fabrication'}),env,{run})).status,202);
+ for(let i=0;i<100;i++){
+   const result=await (await designJobs(request('/'+id),env,{run})).json();if(result.status==='paused')break;
+   await wait(10);
+ }
+ const stored=JSON.parse(await readFile(join(folder,'job.json')));
+ assert.equal(stored.status,'paused');assert.deepEqual(stored.state.rounds,[fullRound]);
+ assert.deepEqual(stored.state.lastDraft,raw);assert.deepEqual(stored.state.issues,fullRound.issues);
+ assert.equal(stored.state.fabricationRun.rounds[0].issues[0],'interference');
+ assert.equal(stored.state.fabricationRun.selection,undefined);assert.equal(stored.state.fabricationRun.compiled,undefined);
+ assert.equal(await readFile(join(folder,'cad.json'),'utf8'),'PRODUCT-MESH');
+ assert.deepEqual(JSON.parse(await readFile(join(folder,'fabrication-draft-cad.json'))),{engine:'fixture'});
+ const logs=await readFile(join(env.FORMBENCH_DEBUG_DIR,new Date().toISOString().slice(0,10)+'.jsonl'),'utf8');
+ assert.match(logs,/"event":"fabrication.result".*"open":1/);assert.doesNotMatch(logs,/"event":"review.result"/);
+});
+
 test('an explicit Codex relay retry preserves the saved API draft and leaves new jobs on API',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'formbench-codex-resume-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const id=randomUUID(),folder=join(dir,id);await mkdir(folder);

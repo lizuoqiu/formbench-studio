@@ -29,6 +29,34 @@ const plan=(state,reply)=>planRepair(ctx,state,env,async(_url,options)=>{
  return Response.json({status:'completed',model:'fixture',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
 },new AbortController().signal);
 
+test('the planner receives measured installation, interference and exported STL defects from the same round',async()=>{
+ const state=makeState(delivery('unverified-interface'));
+ const round=state.rounds[0],bounds={min:[0,1,2],max:[1,2,3]},clash='盖板与卡扣干涉。';
+ const clear={kind:'lid-housing',volumeMm3:0},hit={kind:'part-housing',volumeMm3:0.5,overlapBoundsWorldMm:bounds};
+ const datum={name:'connector',positionWorldMm:[1,2,3],axisWorld:[0,1,0],basis:'estimated'};
+ const solid={status:'repair',connectedBodies:2,componentFrame:'exported-stl',components:[{boundsMm:bounds,volumeMm3:4}]};
+ round.candidate={cadPlan:{fitChecks:[{portAccess:[{bodyIndex:0}]}]}};
+ round.geometry={
+  deliverables:{issues:[],checks:[{status:'pass'}]},assemblyFit:{status:'repair',issues:['起点在壳体内'],rows:[{bodyIndices:[0],issues:['起点在壳体内']}]},
+  reconstructedParts:[{bodyIndex:0,datums:[{...datum,positionMm:[0,0,0]}]}],
+  closedAssembly:{status:'repair',issues:[clash],toleranceMm3:0.01,pairs:[clear,hit]},
+  printAcceptance:{status:'repair',issues:[clash,'底壳有两个实体'],closedAssembly:{pairs:[clear,hit]},
+   files:[{file:'base.stl',solid},{file:'lid.stl',slicing:{status:'repair',warnings:['empty layer']}}]}
+ };
+ await plan(state,request=>{
+  const evidence=JSON.parse(request.input).previousMechanicalChecks;
+  assert.equal(evidence.attempt,2);
+  assert.deepEqual(evidence.deliverables,{checked:1,issues:[]});
+  assert.deepEqual(evidence.closedAssembly.intersections,[hit]);
+  assert.deepEqual(evidence.assemblyFit.installedDatums[0].datums,[datum]);
+  assert.match(evidence.assemblyFit.offsetConvention,/centerMm \+ approachMm/);
+  assert.deepEqual(evidence.printAcceptance.issues,['底壳有两个实体']);
+  assert.deepEqual(evidence.printAcceptance.files[0].solid,solid);
+  assert.deepEqual(evidence.printAcceptance.files[1].slicing.warnings,['empty layer']);
+  return previousPlan;
+ });
+});
+
 test('a reviewed target appliance goes back to actual module selection, preserving user goals and discarding failed-BOM research',async()=>{
  const state=makeState(delivery('complete-product'));
  const repair=await plan(state,request=>{

@@ -21,6 +21,18 @@ const revision=operations=>({summary:'调整固定片',operations});
 const env={OPENAI_API_KEY:'fixture',OPENAI_MODEL:'fixture-model'};
 const completed=value=>Response.json({model:'fixture-snapshot',reasoning:{effort:'max'},status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
 
+test('fabrication repair can only change the existing physical design',async()=>{
+ const base=fixture(),calls=[];
+ const send=async(_url,options)=>{
+  calls.push(JSON.parse(options.body));
+  return completed(revision([calls.length===1?op('add','/parts/-',{kind:'purchase'}):
+   op('replace','/cadPlan/bodies/0/positionMm',[0,0,1])]));
+ };
+ const result=await reviseAssembly(base,{instructions:'fixture',input:'fixture'},send,env,new AbortController().signal,{fabricationOnly:true});
+ assert.equal(calls.length,2);assert.match(calls[1].input.at(-1).content,/保留原 BOM/);
+ assert.deepEqual(result.value.parts,base.parts);assert.deepEqual(result.value.cadPlan.bodies[0].positionMm,[0,0,1]);
+});
+
 test('scope-changing repair is retried against the same original then paused if it still drops a required unit',async()=>{
  const base=fixture(2);
  const baseline=createDeliveryBaseline({parts:base.parts});
@@ -105,12 +117,17 @@ test('a large saved workflow applies API edits, compiles all bodies and sends th
 
 test('a small saved design is incrementally repaired and stops at the requested completed review',async()=>{
  const base=fixture(2),before=structuredClone(base),calls=[],state={selection:{parts:base.parts,requirements:[]},sources:{},
-  candidate:base,lastDraft:base,nextAttempt:6,issues:['调整第二片'],repair:{attempt:6,research:[],researched:true},rounds:[]};
+  candidate:base,lastDraft:base,nextAttempt:6,issues:['调整第二片'],repair:{attempt:6,research:[],researched:true},
+  rounds:[{attempt:5,issues:['调整第二片'],geometry:{closedAssembly:{status:'repair',issues:['固定片干涉。'],
+   toleranceMm3:0.01,pairs:[{bodyIndices:[0,1],volumeMm3:0.7}]}}}]};
  let pauseChecks=0;
  const response=await design(new Request('http://127.0.0.1/api/design',{method:'POST',body:JSON.stringify({prompt:'两个独立固定片'})}),env,async(_url,options)=>{
   const body=JSON.parse(options.body),name=body.text.format.name;calls.push(name);
   if(name==='hardware_design_revision'){
-   assert.deepEqual(JSON.parse(body.input.at(-1).content).rejectedDraft,base);
+   const input=JSON.parse(body.input.at(-1).content);
+   assert.deepEqual(input.rejectedDraft,base);
+   assert.equal(input.previousMechanicalChecks.attempt,5);
+   assert.deepEqual(input.previousMechanicalChecks.closedAssembly.intersections,[{bodyIndices:[0,1],volumeMm3:0.7}]);
    return completed(revision([op('replace','/cadPlan/bodies/1/positionMm',[16,0,0])]));
   }
   assert.equal(name,'hardware_design_review');
@@ -121,6 +138,6 @@ test('a small saved design is incrementally repaired and stops at the requested 
  },{id:'small-revision-fixture',state,progress:async()=>{},shouldPause:async attempt=>{pauseChecks++;assert.equal(attempt,6);return true;}});
  const result=await response.json();assert.equal(response.status,202,result.error);assert.equal(result.paused,true);assert.equal(result.design,undefined);
  assert.equal(pauseChecks,1);assert.deepEqual(calls,['hardware_design_revision','hardware_design_review']);
- assert.equal(state.rounds.length,1);assert.equal(state.rounds[0].attempt,6);assert.equal(state.nextAttempt,7);assert.equal(state.compiled.bodies.length,2);
+ assert.equal(state.rounds.length,2);assert.equal(state.rounds[1].attempt,6);assert.equal(state.nextAttempt,7);assert.equal(state.compiled.bodies.length,2);
  assert.equal(state.lastDraft.cadPlan.bodies[1].positionMm[0],16);assert.deepEqual(state.lastDraft.cadPlan.bodies[0],before.cadPlan.bodies[0]);assert.deepEqual(base,before);
 });

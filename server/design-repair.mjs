@@ -11,7 +11,7 @@ import {MAX_CAD_BODIES,MAX_CAD_FEATURES} from '../cad-plan.js';
 import {modelingGuide,closedLoopGuide} from './modeling-guide.mjs';
 import {partIdentity} from '../part-records.js';
 import {hasLocalCodex} from './openai-response.mjs';
-import {cadFeatureTupleInput,candidateForModel,geometryForModel,invalidTerminalBindings,reconstructedPartsInput} from './model-geometry-input.mjs';
+import {cadFeatureTupleInput,candidateForModel,geometryForModel,invalidTerminalBindings,mechanicalRepairEvidence,reconstructedPartsInput} from './model-geometry-input.mjs';
 const s={type:'string'},object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const strings={type:'array',items:s};
 const reselectSchema={anyOf:[{type:'null'},object({reason:s,failedApproach:s,requiredInterface:s})]};
@@ -41,7 +41,7 @@ function repairContext(ctx,state,candidate){
   const verificationIds=new Set((requirementAcceptance||[]).filter(row=>row.designStatus==='needs-repair').map(row=>row.requirementId));
   const provided=new Set((selection.modulePlan?.coreParts||[]).filter(part=>part.use==='user-provided').map(part=>part.partIndex));
   for(const row of selection.requirementPlan||[])if(row.partIndices.some(i=>provided.has(i)))verificationIds.add(row.requirementId);
-  return {deliveryBaseline:state.deliveryBaseline,previousAssemblyFit:state.rounds?.at(-1)?.geometry?.assemblyFit,
+  return {deliveryBaseline:state.deliveryBaseline,previousMechanicalChecks:mechanicalRepairEvidence(state.rounds?.at(-1)),
     ...(ctx.intake?{intake:ctx.intake,requirementPlan:selection.requirementPlan,requirementAcceptance,
     requirementEvidence:requirementUserEvidence(ctx,ctx.intake.requirements.filter(r=>verificationIds.has(r.id)))}:{userStatements}),priorSelection:{name:selection.name,summary:selection.summary,modulePlan:selection.modulePlan,
     moduleEvidence:selection.moduleEvidence,requirementBasis:selection.requirementBasis,

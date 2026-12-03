@@ -1,12 +1,13 @@
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {isDeepStrictEqual,promisify} from 'node:util';
+import {promisify} from 'node:util';
 import {createReadStream,constants} from 'node:fs';
 import {access,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {homedir,tmpdir} from 'node:os';
 import {delimiter,isAbsolute,join} from 'node:path';
-import {decodeSTL} from '../assembly-hardware.js';
+import {checkCompile,compiledWorldSolid,decode,meshSolid} from './compiled-solid.mjs';
+import {describeStabilityLocations,screenPrintStability} from './print-stability.mjs';
 import {fabricationPackage} from '../fabrication-package.js';
 import {meshBounds} from '../consumer-geometry.js';
 import {occurrenceGroups} from '../installed-parts.js';
@@ -16,21 +17,9 @@ const execute=promisify(execFile);
 const profile={nozzleMm:0.4,layerMm:0.2,perimeters:3,infillPercent:15,supports:false};
 const scope='按下载的毫米 STL 核对连通实体与贴底面积。切片配置用于检查几何路径。自相交专项检查、材料公差与实际打印质量需另行验证。';
 
-function decode(bytes){return decodeSTL(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));}
-
-function checkCompile(design,compiled){
- const plan=design.cadPlan;
- if(!compiled?.engine||compiled.units!=='mm'||compiled.bodies?.length!==plan?.bodies?.length)throw Error('缺少该设计的完整毫米实体编译结果。');
- if(compiled.cadPlan&&!isDeepStrictEqual(compiled.cadPlan.bodies,plan.bodies))throw Error('编译实体来自不同的 CAD 设计。');
- for(const [i,b] of plan.bodies.entries()){
-  const c=compiled.bodies[i];
-  if(c?.name!==b.name||c.role!==b.role||c.partIndex!==b.partIndex||!isDeepStrictEqual(c.positionMm,b.positionMm))throw Error('编译实体与现有 CAD 装配不对应。');
- }
-}
-
 // Reconstruct the compile result, retaining occurrence and lid indices from the design.
 // fabricationPackage applies the same grouping, print pose and encoding as the download.
-function makePackage(design,compiled){
+export function makePackage(design,compiled){
  checkCompile(design,compiled);
  const bodies=design.cadPlan.bodies.map((b,i)=>{
   const c=compiled.bodies[i];
@@ -52,22 +41,12 @@ async function findSlicer(env){
  return null;
 }
 
-function meshSolid(lib,triangles){
- const ids=new Map(),xyz=[],indices=[];
- for(const triangle of triangles){
-  for(const p of triangle){
-   const key=p.join(',');
-   if(!ids.has(key)){ids.set(key,ids.size);xyz.push(...p);}
-   indices.push(ids.get(key));
-  }
- }
- const mesh=new lib.Mesh({numProp:3,vertProperties:new Float32Array(xyz),triVerts:new Uint32Array(indices)});
- const solid=new lib.Manifold(mesh);
- if(solid.status()!=='NoError'||!(solid.volume()>0)){solid.delete();throw Error('STL 未形成闭合且朝向一致的正体积实体。');}
- return solid;
+function boundsLabel({min,max}){
+ const point=values=>'['+values.map(v=>Number(v.toFixed(3))).join(', ')+']';
+ return point(min)+' 至 '+point(max)+' mm';
 }
 
-function inspectSolid(lib,bytes){
+export function inspectSolid(lib,bytes){
  const triangles=decode(bytes),{min,max,sizeMm}=meshBounds([{triangles}]);
  let areaOnBedMm2=0;
  for(const [a,b,c] of triangles){
@@ -80,9 +59,17 @@ function inspectSolid(lib,bytes){
  try{
   const bodies=solid.decompose();
   try{
-   if(bodies.length!==1||!(solid.volume()>0))throw Error('打印文件必须对应一件连通的正体积实体。');
+   const measurements={triangles:triangles.length,connectedBodies:bodies.length,volumeMm3:solid.volume(),boundsMm:{min,max},sizeMm,areaOnBedMm2};
+   if(bodies.length!==1){
+    const components=bodies.map(body=>({volumeMm3:body.volume(),boundsMm:body.boundingBox()}))
+     .sort((a,b)=>Math.abs(b.volumeMm3)-Math.abs(a.volumeMm3)).slice(0,4);
+    const listed=components.map(c=>Number(c.volumeMm3.toFixed(3))+' mm³，'+boundsLabel(c.boundsMm));
+    const reason='打印文件必须对应一件连通的正体积实体。检测到 '+bodies.length+' 个连通分量。按体积列出'+
+     (components.length<bodies.length?'最大的 '+components.length+' 个':'各分量')+'，范围使用导出 STL 的 XYZ 坐标。'+listed.join('；')+'。';
+    return {status:'repair',...measurements,componentFrame:'exported-stl',components,reason};
+   }
    if(!(areaOnBedMm2>0))throw Error('当前打印朝向缺少平坦的贴底面。');
-   return {status:'verified',triangles:triangles.length,connectedBodies:bodies.length,volumeMm3:solid.volume(),boundsMm:{min,max},sizeMm,areaOnBedMm2};
+   return {status:'verified',...measurements};
   }finally{for(const body of bodies)body.delete();}
  }finally{solid.delete();}
 }
@@ -103,8 +90,7 @@ export async function reviewCompiledAssembly(design,compiled,{signal}={}){
    if(!cache.has(i)){
     const b=compiled.bodies[i];if(!b)throw Error('未找到编译实体 #'+i);
     try{
-     const local=meshSolid(lib,decode(Buffer.from(b.stlBase64,'base64')));
-     try{cache.set(i,local.translate(b.positionMm));}finally{local.delete();}
+     cache.set(i,compiledWorldSolid(lib,b));
     }catch(e){throw Error('「'+b.name+'」：'+e.message);}
    }
    return cache.get(i);
@@ -115,17 +101,19 @@ export async function reviewCompiledAssembly(design,compiled,{signal}={}){
    const key=[Math.min(left,right),Math.max(left,right)].join('/');
    if(seen.has(key))return;seen.add(key);
    const a=get(left),b=get(right),boundsA=a.boundingBox(),boundsB=b.boundingBox();
-   let volumeMm3=0;
+   let volumeMm3=0,overlapBoundsWorldMm;
    if(boundsA.min.every((min,k)=>min<boundsB.max[k]&&boundsA.max[k]>boundsB.min[k])){
     const intersection=a.intersect(b);
     try{
      volumeMm3=intersection.volume();
      if(intersection.status()!=='NoError'||!Number.isFinite(volumeMm3))throw Error('实体交集计算失败。');
+     if(volumeMm3>overlapToleranceMm3)overlapBoundsWorldMm=intersection.boundingBox();
     }finally{intersection.delete();}
    }
    const names=[left,right].map(i=>plan.bodies[i].name);
-   report.pairs.push({kind,bodyIndices:[left,right],names,volumeMm3});
-   if(volumeMm3>overlapToleranceMm3)report.issues.push('合盖干涉：「'+names.join('」与「')+'」重叠 '+volumeMm3.toFixed(3)+' mm³。');
+   report.pairs.push({kind,bodyIndices:[left,right],names,volumeMm3,...(overlapBoundsWorldMm?{overlapBoundsWorldMm}:{})});
+   if(overlapBoundsWorldMm)report.issues.push('合盖干涉：「'+names.join('」与「')+'」重叠 '+volumeMm3.toFixed(3)+
+    ' mm³。交集的装配 XYZ 坐标范围为 '+boundsLabel(overlapBoundsWorldMm)+'。');
   };
   for(const f of checks){
    const part=design.parts[f.partIndex],ids=part&&occurrenceGroups(plan,part,f.partIndex).groups.get(f.instanceIndex);
@@ -176,6 +164,19 @@ async function readLayers(file,signal){
  }finally{reader.close();stream.destroy();}
 }
 
+function slicerWarnings(output){
+ const blocks=[];let block;
+ for(const line of output.split(/\r?\n/)){
+  const trimmed=line.trim();
+  if(!trimmed)continue;
+  if(/\b(?:warnings?|errors?|repaired|empty layer)\b/i.test(trimmed)){
+   block=[trimmed];blocks.push(block);
+  }else if(/^\d+(?:\.\d+)?\s*%?\s*=>/.test(trimmed))block=null;
+  else if(block)block.push(trimmed);
+ }
+ return blocks.map(lines=>lines.join('\n'));
+}
+
 async function slice(binary,path,dir,height,signal){
  const output=path+'.gcode';
  const args=['--datadir',join(dir,'prefs'),'--center','100,100','--nozzle-diameter',String(profile.nozzleMm),
@@ -183,15 +184,13 @@ async function slice(binary,path,dir,height,signal){
   '--fill-density',profile.infillPercent+'%','--no-support-material','--gcode-comments','--export-gcode','--output',output,path];
  const {stdout,stderr}=await execute(binary,args,{cwd:dir,signal,timeout:120000,maxBuffer:2*1024*1024});
  const layers=await readLayers(output,signal);
- const messages=(stdout+'\n'+stderr).trim().split('\n');
- const warnings=messages.flatMap((line,i)=>/\b(?:warning|error|repaired|empty layer)\b/i.test(line)?
-  [[line,...messages.slice(i+1,i+3).filter(s=>s.trim()&&!/^\s*\d+ =>/.test(s))].join(' ').slice(0,450)]:[]);
+ const warnings=[...slicerWarnings(stdout),...slicerWarnings(stderr)];
  const complete=layers.version&&layers.continuous&&layers.layerChanges>0&&layers.layerChanges===layers.extrudedLayers&&
   Math.abs(layers.lastZ-height)<=profile.layerMm+1e-4&&!warnings.length;
  return {status:complete?'verified':'repair',profile,...layers,warnings};
 }
 
-export async function reviewPrintAcceptance(design,compiled,env={}, {signal,requireTwoPieceEnclosure=false,closedAssembly}={}){
+export async function reviewPrintAcceptance(design,compiled,env={}, {signal,requireTwoPieceEnclosure=false,closedAssembly,onVerifiedPackage}={}){
  const issues=[],files=[];
  const report={status:'not-applicable',scope,issues,files,slicer:'not-run'};
  if(!design.parts.some(p=>p.kind==='custom')&&!requireTwoPieceEnclosure)return report;
@@ -224,6 +223,7 @@ export async function reviewPrintAcceptance(design,compiled,env={}, {signal,requ
    const bytes=pack.entries[unit.file],row={file:unit.file,bodies:unit.bodies,quantity:unit.quantity,sha256:createHash('sha256').update(bytes).digest('hex')};
    files.push(row);
    try{row.solid=inspectSolid(lib,bytes);}catch(e){issues.push(unit.file+'：'+e.message);row.solid={status:'repair'};continue;}
+   if(row.solid.status==='repair'){issues.push(unit.file+'：'+row.solid.reason);continue;}
    if(!binary){row.slicing={status:'unavailable'};continue;}
    const path=join(dir,'piece-'+files.length+'.stl');
    await writeFile(path,bytes);
@@ -233,6 +233,12 @@ export async function reviewPrintAcceptance(design,compiled,env={}, {signal,requ
      const v=row.slicing;
      issues.push(unit.file+'：无支撑切片未通过。'+(v.warnings.join(' ')||
       '需检查路径连续性与层高。有效挤出 '+v.extrudedLayers+'/'+v.layerChanges+' 层，末层高度 '+v.lastZ+' mm，模型高度 '+row.solid.sizeMm[2]+' mm。'));
+     if(v.warnings.some(w=>/print stability/i.test(w))){
+      try{
+       v.stabilityLocations=screenPrintStability(lib,bytes,profile,signal);
+       issues[issues.length-1]+=' '+describeStabilityLocations(v.stabilityLocations);
+      }catch(error){signal?.throwIfAborted();v.stabilityLocations={error:error.message};}
+     }
     }
    }catch(e){
     signal?.throwIfAborted();
@@ -245,5 +251,6 @@ export async function reviewPrintAcceptance(design,compiled,env={}, {signal,requ
  report.slicer=binary?'PrusaSlicer':'unavailable';
  if(!binary)report.reason='未找到本机 PrusaSlicer，切片尚未执行。可通过 FORMBENCH_PRUSA_SLICER_BIN 指定可执行文件。';
  report.status=issues.length?'repair':report.reason?'unavailable':'verified';
+ if(report.status==='verified')onVerifiedPackage?.(pack);
  return report;
 }

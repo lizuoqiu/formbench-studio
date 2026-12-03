@@ -26,10 +26,10 @@ import {planRepair,applyRepairRequirements} from './design-repair.mjs';
 import {needsIncrementalRevision,reviseAssembly} from './design-revision.mjs';
 import {reconstructParts,materializeReconstructedParts,reconstructionPlacementIssues,reconstructedGeometry,queueReconstructionRevision} from './part-reconstruction.mjs';
 import {designCoverage,reviewAssemblyFit} from './design-coverage.mjs';
-import {reconcilePartModels} from './assembly-alignment.mjs';
+import {partModelPlacementIssues,reconcilePartModels} from './assembly-alignment.mjs';
 import {designVisuals} from './design-visuals.mjs';
 import {hasLocalCodex,requireAvailableBilling} from './openai-response.mjs';
-import {assemblyEvidenceForModel,invalidTerminalBindings,reconstructedPartsInput} from './model-geometry-input.mjs';
+import {assemblyEvidenceForModel,invalidTerminalBindings,mechanicalRepairEvidence,reconstructedPartsInput} from './model-geometry-input.mjs';
 import {hasOpenAIKey,primaryOpenAIKey} from './openai-keys.mjs';
 const string={type:'string'},obj=properties=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)}),array=items=>({type:'array',items});
 const role=['internal','external','panel','enclosure'];
@@ -211,6 +211,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
   }
   const [guide,reviewSkill]=await Promise.all([modelingGuide(env),functionalReviewGuide(env)]);
   const state=workflow?.state;
+  const fabricationOnly=workflow?.scope==='fabrication';
   // Existing jobs may already have passed the BOM handoff before this field existed.
   if(state?.bomHandoff?.cadReadiness==='ready'&&state.selection)
    state.deliveryBaseline??=createDeliveryBaseline(state.selection);
@@ -288,7 +289,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
    }
    // A repair reselects and sources its replacement BOM below. On restart the
    // old candidate is still the CAD patch base, but is no longer a shopping list.
-   if(!(state.repair?.attempt===startAttempt&&state.repair.reselectModules)){
+   if(!fabricationOnly&&!(state.repair?.attempt===startAttempt&&state.repair.reselectModules)){
     const drafted=state.draft?.value?.parts||state.candidate?.parts||state.lastDraft?.parts;
     let parts=drafted||state.selection.parts;
     const sourceAttempt=state.draft?.attempt||state.rounds?.at(-1)?.attempt||startAttempt;
@@ -345,7 +346,12 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
   let revisionBase=state?.lastDraft||state?.candidate||((pending||ctx.baseDesign)?projectDesignForModel(pending||ctx.baseDesign):null);
   let input=revisionBase?addModelData(originalInput,{task:'在以下已有设计上增量修订。保留正确部分；仅以新一轮校验和资料为准。',rejectedDraft:revisionBase,issues:previousIssues}):originalInput;
   for(let attempt=startAttempt;attempt<=attempts;attempt++){
-   if(workflow&&previousIssues.length){
+   if(fabricationOnly){
+    if(!revisionBase)return reply({error:'缺少加工续修的原始草稿。',retryable:false},409);
+    input=addModelData([],{rejectedDraft:revisionBase,deliveryBaseline:state.deliveryBaseline,
+      previousMechanicalChecks:mechanicalRepairEvidence({...state.rounds?.at(-1),candidate:revisionBase}),issues:previousIssues,
+      task:'只修复已测出的装配与加工问题。沿用原 BOM、采购件模型、已有电气功能、底壳和可拆盖。可调整采购件安装位姿、自制结构及直线装入、合盖和插拔路径。固定连接器配合面与插入方向以实际安装基准为依据。修改相关几何后重新试算。'});
+   }else if(workflow&&previousIssues.length){
     if(state.repair?.attempt!==attempt){
      await progress({stage:'repair-planning',attempt,message:'正在分析问题并选择修复方法'});
      state.repair={...await planRepair(ctx,state,env,send,signal),attempt};
@@ -380,6 +386,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
       currentGeometry:modelEvidence.geometry,reconstructedPartsInput}}:repair;
     input=addModelData(withMechanicalEvidence(designContext(),evidence),{...assemblyContract(state.selection,ctx.intake,state.deliveryBaseline),
       selectedParts:repair.modulesReselected?selectedParts:modelEvidence.selectedParts,rejectedDraft:revisionBase,repairPlan,issues:previousIssues,
+      previousMechanicalChecks:mechanicalRepairEvidence(state.rounds?.at(-1)),
       ...(repair.modulesReselected?{replacementParts:repairParts,task:'采用已核对的新选型并移除被替换的旧件；更新受影响的接口、结构与 BOM 引用。rejectedDraft 是原版本的补丁基线，它的索引与新选型分开处理。'}:{}),
       ...(localRelay?{evidenceScope:'rejectedDraft 是完整补丁基线；selectedParts 按 partIndex 给出查证资料。保留未涉及的已有安装和模型，部分无关件只带来源及尺寸摘要。'}:{}),
       ...(terminalBindings.length?{terminalBindings}:{})});
@@ -396,7 +403,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     const generationInput=recovery?.partialOutput?addModelData(input,{truncatedDraft:recovery.partialOutput,previousFailure:recovery.error,
      task:incremental?'上轮修订操作因长度上限中断，尚未应用。针对同一个 rejectedDraft 返回完整修订操作，保留有效分析，不能仅续写尾部。':'上轮整体输出因长度上限中断，尚未形成可校验的设计。参考其合理内容与原修复方案，保留正确部分并返回完整 JSON；不能只续写尾部，也不能删除所需部件来缩短输出。'}):input;
     try{draft=incremental
-     ?await reviseAssembly(revisionBase,{instructions:authoring,input:generationInput,max_output_tokens:budget},send,env,signal,{hasImages,timeoutMs:workflow?3600000:300000,deliveryBaseline:state?.deliveryBaseline})
+     ?await reviseAssembly(revisionBase,{instructions:fabricationOnly?guide.text+'\n'+official.text:authoring,input:generationInput,max_output_tokens:budget},send,env,signal,{hasImages,timeoutMs:workflow?3600000:300000,deliveryBaseline:state?.deliveryBaseline,partSources:state?.sources,fabricationOnly})
      :await structuredCall(send,env,signal,{instructions:authoring,input:generationInput,max_output_tokens:budget,text:format('hardware_design',schema)},attempt===1?'设计生成':'设计修正',{hasImages,timeoutMs:workflow?3600000:300000});}
     catch(error){
      if(workflow&&error.incompleteReason==='max_output_tokens'){
@@ -412,7 +419,7 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
    if(workflow){state.draft={...draft,attempt};await progress({stage:'sourcing',attempt,message:'第 '+attempt+' 轮 · 正在核对新增和变更的部件'});}
    let aliases=normalizeInteractionTimerAliases(draft.value?.interaction);
    let normalizedDraft=aliases.corrections.length?{...draft.value,interaction:aliases.model}:draft.value;
-   if(workflow&&Array.isArray(normalizedDraft.parts)){
+   if(workflow&&!fabricationOnly&&Array.isArray(normalizedDraft.parts)){
     await sourceParts(normalizedDraft.parts,state.sources,env,send,signal,progress,normalizedDraft.cadPlan,sourcingPass(state,attempt));
     await reconstructParts(normalizedDraft.parts,state.sources,env,send,signal,progress,normalizedDraft.cadPlan);
     draft=await reconcilePartModels({...draft,value:normalizedDraft,attempt},{state,ctx,instructions:authoring,env,send,signal,progress});
@@ -423,6 +430,10 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
    const deliveryReport=deliveryBaseline?inspectDeliveryBaseline(deliveryBaseline,normalizedDraft):null;
    revisionBase=reuseThisDraft?projectDesignForModel(normalizedDraft):normalizedDraft;
    delete ctx.motionEvidence;
+   const fitRequirements=workflow?[
+    ...(ctx.intake?.requirements||[]).filter(r=>!['fact','delegated'].includes(r.kind)).map(r=>r.text),
+    ...(state.selection.requirements||[])
+   ]:[];
    let candidate,definitionIssues=[],reconstructedParts=[],physicalValid=false,interactiveValid=false;
    try{candidate=normalizePhysical(normalizedDraft,...physicalArgs);physicalValid=true;}
    catch(error){definitionIssues.push(error instanceof AssemblyError?error.message:'草图的零件信息或结构数据不完整。');}
@@ -464,16 +475,15 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     if(revisionDependencies)geometry.revisionDependencies=revisionDependencies;
     if(workflow){
      geometry.reconstructedParts=reconstructedParts;
-     const fitRequirements=[...(ctx.intake?.requirements||[]).filter(r=>!['fact','delegated'].includes(r.kind)).map(r=>r.text),...(state.selection.requirements||[])];
      geometry.installation=designCoverage(candidate,fitRequirements);
-     geometry.assemblyFit=await reviewAssemblyFit(candidate,fitRequirements,inspectOptions);
-     definitionIssues.push(...geometry.installation.issues,...geometry.assemblyFit.issues);
+     definitionIssues.push(...geometry.installation.issues);
     }
     if(!interactiveValid&&!mechanicalInteraction)geometry.checks.push('控制件的安装映射未通过校验，其操作行程未测试。');
    }else candidate={name:draft.value?.name,summary:draft.value?.summary,parts:Array.isArray(draft.value?.parts)?draft.value.parts.filter(Boolean).map(
     ({name,model,spec,sizeMm,qty,purpose,placement,role})=>({name,model,spec,sizeMm,qty,purpose,placement,role})):[],
     cadPlan:draft.value?.cadPlan,interaction:draft.value?.interaction,steps:draft.value?.steps,deviceMotion:draft.value?.deviceMotion};
-   let visuals=[];
+   let visuals=[],fabricationRelease;
+   const placementIssues=fabricationOnly&&physicalValid?partModelPlacementIssues(normalizedDraft,state.sources):[];
    if(deliveryReport){
     geometry.deliverables=deliveryReport;
     definitionIssues.push(...deliveryReport.issues);
@@ -490,16 +500,22 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
     }
     if(!compilationError){state.compiled=savedCad||{...compiled,cadPlan:candidate.cadPlan};geometry.compilation={engine:compiled.engine||'Manifold',bodies:compiled.bodies?.length,status:'compiled',...(savedCad?{reused:true}:{})};
      await progress({stage:'inspecting',attempt,message:'正在检查外观、内部与不同方向的结构'});
+     geometry.assemblyFit=await reviewAssemblyFit(candidate,fitRequirements,{local:env.PUBLIC_WORKER!=='1',signal,compiled:state.compiled});
+     definitionIssues.push(...geometry.assemblyFit.issues);
      if(requiresTwoPiecePrint(deliveryBaseline)&&!deliveryReport.issues.length){
       const {reviewCompiledAssembly,reviewPrintAcceptance}=await import('./print-acceptance.mjs');
       geometry.closedAssembly=await reviewCompiledAssembly(candidate,compiled,{signal});
-      geometry.printAcceptance=await reviewPrintAcceptance(candidate,compiled,env,{signal,requireTwoPieceEnclosure:true,closedAssembly:geometry.closedAssembly});
+      let pack;
+      geometry.printAcceptance=await reviewPrintAcceptance(candidate,compiled,env,{signal,requireTwoPieceEnclosure:true,closedAssembly:geometry.closedAssembly,onVerifiedPackage:value=>{pack=value;}});
+      if(pack&&!placementIssues.length&&geometry.assemblyFit.status==='nominal-pass')fabricationRelease=await workflow.saveFabrication?.({attempt,design:candidate,compiled:state.compiled,geometry,pack});
       definitionIssues.push(...new Set([...geometry.closedAssembly.issues,...geometry.printAcceptance.issues]));
       if(geometry.printAcceptance.status==='unavailable'&&!definitionIssues.length)
        return reply({paused:true,actionRequired:'print-check',error:geometry.printAcceptance.reason},202);
      }
-     visuals=await designVisuals(candidate,compiled,env);state.visuals=visuals;geometry.visualViews=visuals.map(v=>({name:v.name,scope:v.scope,bodyCount:v.bodyCount}));
-     if(workflow.checkBrowser)geometry.browserPreview=await workflow.checkBrowser(candidate,state.compiled,signal);}
+     if(!fabricationOnly){
+      visuals=await designVisuals(candidate,compiled,env);state.visuals=visuals;geometry.visualViews=visuals.map(v=>({name:v.name,scope:v.scope,bodyCount:v.bodyCount}));
+      if(workflow.checkBrowser)geometry.browserPreview=await workflow.checkBrowser(candidate,state.compiled,signal);
+     }}
     else {state.compiled=null;definitionIssues.push('实际 CAD 编译失败：'+compilationError);}
     for(const [partIndex,part]of candidate.parts.entries()){
       const own=candidate.cadPlan.bodies.flatMap((body,bodyIndex)=>body.partIndex===partIndex?[{body,bodyIndex}]:[]);
@@ -523,6 +539,24 @@ export async function design(request,env,send=fetch,workflow=null){const reply=(
       if(part.placement==='mounted'&&complete.length!==part.qty)definitionIssues.push(part.name+' 的已导入 CAD 需要 '+part.qty+' 个按 '+expected.join(' × ')+' mm 原生轴向建立的完整 reference box 锚点。用 rotationDeg 调整朝向，保留实际尺寸，其他组件应单列 BOM。');
       if(complete.length)catalogGeometry.push({partIndex,name:part.name,source:part.importedModel.sourceType+' CAD',sizeMm:expected,sourceUrl:part.importedModel.sourceUrl,bodyIndices:complete.map(({bodyIndex})=>bodyIndex)});
     }
+   }
+   if(fabricationOnly){
+    const issues=[...new Set([...placementIssues,...(deliveryReport?.issues||[]),...(geometry.installation?.issues||[]),...(geometry.assemblyFit?.issues||[]),
+      ...(geometry.printAcceptance?.issues||[]),...(geometry.closedAssembly?.issues||[]),
+      ...(!geometry.compilation?definitionIssues:[])])];
+    if(!fabricationRelease&&!issues.length){
+      return reply({paused:true,actionRequired:'fabrication-check',error:geometry.printAcceptance?.reason||'本轮加工证据尚不完整，验收快照未保存。'},202);
+    }
+    state.candidate=physicalValid?candidate:null;state.lastDraft=normalizedDraft;state.nextAttempt=attempt+1;state.issues=issues;
+    state.rounds.push({attempt,issues,...responseProvenance(draft),...(draft.revision?{revision:draft.revision}:{}),geometry,
+      ...(fabricationRelease?{release:fabricationRelease}:{}),at:new Date().toISOString()});
+    delete state.draft;
+    const message=fabricationRelease?'装配与打印文件检查通过，整机功能仍待验证。':'已保存本轮装配检查，正在修订受影响部件。';
+    await progress({stage:fabricationRelease?'fabrication-ready':'repairing',attempt,message});
+    if(fabricationRelease)return reply({paused:true,actionRequired:'fabrication-ready',fabrication:fabricationRelease,error:message},202);
+    if(attempt>=state.stopAfterAttempt||await workflow.shouldPause?.(attempt))
+      return reply({paused:true,actionRequired:'fabrication-review',error:'本次加工续修已结束，未通过的测量和增量草稿已保存。'},202);
+    lastCandidate=state.candidate;previousIssues=issues;continue;
    }
    delete ctx.architectureEvidence;
    const activeSelection=state?.selection||directSelection;

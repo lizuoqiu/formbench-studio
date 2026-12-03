@@ -11,6 +11,10 @@ export const withWorkflowTools=(env,run)=>({...env,[workflowTools]:{run,baseEnv:
 export const withLocalCodex=(env,config)=>({...env,[localCodex]:config});
 export const hasLocalCodex=env=>Boolean(env[localCodex]);
 export const localCodexEffort=env=>env[localCodex]?.effort;
+export function withAssemblyProbe(env,snapshot){
+  return hasLocalCodex(env)?withLocalCodex(env,{...env[localCodex],
+    assemblyProbe:{...snapshot,slicerBinary:env.FORMBENCH_PRUSA_SLICER_BIN}}):env;
+}
 // Keep the CLI path of the scoped local runner, including injected/test runners.
 export function pinLocalModel(env,model,effort){
   return withLocalCodex(env,{...env[localCodex],model,effort,allStages:true});
@@ -136,7 +140,7 @@ export async function requestOpenAI(send,env,options,onEvent){
   track(env,'ai.start',ctx);
   const heartbeat=setInterval(()=>track(env,'ai.wait',{...ctx,durationMs:elapsed()}),30000);heartbeat.unref?.();
   try{const out=await executeCall(send,env,options,event=>{
-    if(['formbench.codex.turn-started','formbench.codex.search','response.web_search_call.completed'].includes(event.type))track(env,'ai.activity',{...ctx,kind:event.type});
+    if(['formbench.codex.turn-started','formbench.codex.search','formbench.codex.assembly-probe','response.web_search_call.completed'].includes(event.type))track(env,'ai.activity',{...ctx,kind:event.type});
     return onEvent?.(event);
   });const u=out.result?.usage||{};track(env,'ai.finish',{...ctx,durationMs:elapsed(),statusCode:out.response.status,status:out.result?.status,inputTokens:u.input_tokens,outputTokens:u.output_tokens});return out;
   }catch(e){track(env,'ai.failed',{...ctx,reason:e.quotaExhausted?'codex-quota':e.actionRequired||e.name,durationMs:elapsed()});throw e;}finally{clearInterval(heartbeat);}

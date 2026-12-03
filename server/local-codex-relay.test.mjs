@@ -3,7 +3,7 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {requestOpenAI,responseSourceUrls,routineLookupEnv,withLocalCodex} from './openai-response.mjs';
+import {requestOpenAI,responseSourceUrls,routineLookupEnv,withAssemblyProbe,withLocalCodex} from './openai-response.mjs';
 import {researchPart} from './part-sourcing.mjs';
 import {checkChoice,designProviders,jobProvider,providerEnv,routedDiscussion} from './design-provider.mjs';
 import {format,structuredCall} from './design-review.mjs';
@@ -28,6 +28,30 @@ ${implementation}\n`,{mode:0o700});
 const unexpectedApi=()=>assert.fail('The relay called the API');
 const finish=`fs.writeFileSync(arg('--output-last-message'),JSON.stringify({url:'https://claimed.example/fake'}));
 emit({type:'turn.completed',usage:{input_tokens:3,output_tokens:7}});`;
+
+test('only incremental assembly turns receive a private read-only measurement tool',async t=>{
+ const env=withAssemblyProbe({...await fixture(t,`
+const assert=require('node:assert/strict');
+const setting=args.find(a=>a.startsWith('mcp_servers.assembly.args='));
+if(prompt.includes('evaluate_patch')){
+ const [entry,snapshot]=JSON.parse(setting.slice(setting.indexOf('=')+1));
+ assert(entry.endsWith('assembly-probe-mcp.mjs'));
+ assert.equal(fs.statSync(snapshot).mode&0o777,0o600);
+ assert.equal(JSON.parse(fs.readFileSync(snapshot)).base.name,'fixture');
+ assert.equal(JSON.parse(fs.readFileSync(snapshot)).fabricationOnly,true);
+ assert.equal(JSON.parse(fs.readFileSync(snapshot)).slicerBinary,'/trusted/workbench/PrusaSlicer');
+ assert(prompt.includes('slice:true'));
+ assert(args.includes('shell_tool')&&arg('--sandbox')==='read-only');
+ emit({type:'item.completed',item:{type:'mcp_tool_call',server:'assembly',tool:'evaluate_patch'}});
+}else assert.equal(setting,undefined);
+${finish}`),FORMBENCH_PRUSA_SLICER_BIN:'/trusted/workbench/PrusaSlicer'},{base:{name:'fixture'},sources:{},slicerBinary:'/untrusted',fabricationOnly:true});
+ const events=[];
+ for(const name of ['hardware_design_revision','hardware_design_review']){
+  const body=options('input',{text:{format:{type:'json_schema',name,schema,strict:true}}});
+  await requestOpenAI(unexpectedApi,env,body,e=>events.push(e.type));
+ }
+ assert.equal(events.filter(e=>e==='formbench.codex.assembly-probe').length,1);
+});
 
 test('routine part research uses its selected local model and targeted engineering research keeps the main model',async t=>{
  const relay=await fixture(t,`

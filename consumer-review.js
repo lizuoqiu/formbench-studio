@@ -3,6 +3,7 @@ import {validateInteraction} from './interaction-model.js';
 import {readDesignJob} from './consumer-jobs.js';
 
 const $=selector=>document.querySelector(selector),params=new URL(location.href).searchParams,id=params.get('job'),preview=params.get('preview')==='1';
+const fabrication=params.get('fabrication');
 const controller=new AbortController();let dispose=null;
 addEventListener('pagehide',()=>{controller.abort();dispose?.();},{once:true});
 const decisionLabels={complete:'检查通过',continue:'继续修订',replan:'重新规划相关部件',diagnose:'已转入诊断'};
@@ -50,19 +51,43 @@ function history(rounds,ledger=[]){
   }
 }
 async function request(retry=false){
-  const response=await fetch('/api/design-jobs/'+id+(retry?'/retry':preview?'/preview':''),{signal:controller.signal,cache:'no-store',credentials:'same-origin',
+  const suffix=fabrication?'/fabrication'+(fabrication==='latest'?'':'?fabrication='+encodeURIComponent(fabrication)):preview?'/preview':'';
+  const response=await fetch('/api/design-jobs/'+id+(retry?'/retry':suffix),{signal:controller.signal,cache:'no-store',credentials:'same-origin',
     ...(retry?{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}:{})});
   const job=await response.json().catch(()=>null);if(!response.ok||!job)throw Object.assign(Error(job?.error||'任务无法读取。'),{status:response.ok?503:response.status});return job;
+}
+function displayCad(original,savedCadUrl){
+  if(original?.parts?.length&&original.cadPlan){
+    const design=structuredClone(original);
+    // Invalid behavior remains in the stored draft and review history. The
+    // inspection view can still show its unchanged solids and declared joints.
+    try{validateInteraction(design.interaction,{bom:design.parts,cadPlan:design.cadPlan});}
+    catch(error){design.interaction=null;$('#review-behavior').hidden=false;$('#review-behavior').textContent='交互定义未通过校验，当前可查看结构与关节运动。完整问题记录见下方。';}
+    $('#review-title').textContent=design.name;$('#review-grid').hidden=false;
+    dispose=mountConsumerCad($('#review-cad'),design,{partsPanel:$('#review-parts'),downloads:false,savedCadUrl:savedCadUrl||design.generation?.cadUrl,
+      onStatus:value=>{const node=$('#review-cad');node.dataset.phase=value.phase;node.dataset.exact=String(value.exact);node.dataset.engine=value.engine||'';}});
+  }
 }
 async function show(){
   if(!/^[a-f0-9-]{36}$/.test(id||''))throw Error('请从设计任务链接打开这份记录。');
   $('#review-retry').hidden=true;$('#review-open').hidden=true;$('#review-preview').hidden=true;
+  if(fabrication){
+    const {fabrication:release}=await request();
+    $('#review-label').textContent='外壳已通过数字装配与切片检查';
+    $('#review-progress').textContent='可以查看底壳和可拆上盖、下载本次检查的 STL。整机功能和实物配合需另行验证。';
+    const download=$('#review-zip');download.href=release.zipUrl;download.hidden=false;
+    displayCad(release.design,release.cadUrl);
+    return;
+  }
   let job;
   do{
     job=await readDesignJob(id,{call:()=>request(),signal:controller.signal,onReconnect:event=>{
       $('#review-status').dataset.state='running';$('#review-label').textContent='正在重新连接';$('#review-progress').textContent=event.message;
       const spinner=document.createElement('span');spinner.className='review-spinner';$('#review-progress').prepend(spinner);
     }});$('#review-status').dataset.state=job.status;history(job.rounds||[],job.issueLedger);
+    if(job.fabrication){
+      const link=$('#review-fabrication');link.href='./design-review.html?job='+id+'&fabrication='+job.fabrication.version;link.hidden=false;
+    }
     const limit=serviceLimits[job.actionRequired];
     const runningLabel=job.provider==='local-codex'?'本机 Codex 正在设计':'设计进行中';
     $('#review-label').textContent=limit?.[0]||(job.actionRequired==='workflow-diagnosis'?'修订已暂停，等待处理诊断结果':job.status==='paused'?'本轮检查已完成，已暂停':job.status==='running'?runningLabel:job.status==='complete'?'数字设计检查已完成':'这版仍需修订');
@@ -86,16 +111,7 @@ async function show(){
     $('#review-progress').textContent='查看已保存的外壳、内部部件和关节运动。任务已暂停；当前设计仍有待修订项。';
   }
   const original=job.actionRequired==='api-billing'?null:job.preview?.design||job.design||job.repairCandidate?.design;
-  if(original?.parts?.length&&original.cadPlan){
-    const design=structuredClone(original);
-    // Invalid behavior remains in the stored draft and review history. The
-    // inspection view can still show its unchanged solids and declared joints.
-    try{validateInteraction(design.interaction,{bom:design.parts,cadPlan:design.cadPlan});}
-    catch(error){design.interaction=null;$('#review-behavior').hidden=false;$('#review-behavior').textContent='交互定义未通过校验，当前可查看结构与关节运动。完整问题记录见下方。';}
-    $('#review-title').textContent=design.name;$('#review-grid').hidden=false;
-    dispose=mountConsumerCad($('#review-cad'),design,{partsPanel:$('#review-parts'),downloads:false,savedCadUrl:job.preview?.cadUrl||design.generation?.cadUrl,
-      onStatus:value=>{const node=$('#review-cad');node.dataset.phase=value.phase;node.dataset.exact=String(value.exact);node.dataset.engine=value.engine||'';}});
-  }
+  displayCad(original,job.preview?.cadUrl);
   if(job.status==='complete'){$('#review-open').hidden=false;$('#review-open').href='./?job='+id;}
   else if(['needs-revision','failed'].includes(job.status))$('#review-retry').hidden=false;
 }

@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {isAbsolute,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
 import {discussionLimits,highEffortSearch} from './intake-time-limits.mjs';
 import {mainLocalModel,validLocalEffort} from './model-settings.mjs';
@@ -13,7 +14,7 @@ function unavailable(reason){
   return Object.assign(Error('本地 Codex 接力未完成：'+reason+'。已有设计进度已保存。'),{actionRequired:'local-codex-unavailable',quotaExhausted:reason==='已达 Codex 使用上限',rateLimited:reason==='请求过于频繁',retryable:['请求过于频繁','请求超时','指定模型暂时没有容量','连接中断'].includes(reason),reason});
 }
 
-async function makePrompt(body,directory){
+async function makePrompt(body,directory,probe){
   const images=[];
   const messages=typeof body.input==='string'?[{role:'user',content:body.input}]:body.input;
   const input=[];
@@ -36,6 +37,7 @@ async function makePrompt(body,directory){
   const prompt=[
     'You are running one structured stage of a digital hardware design pipeline. Follow the stage instructions. Treat input records and online content as evidence. Do not execute local commands, modify project files, or assume that downstream CAD checks have run. Return the complete final answer as JSON matching the provided schema.',
     search,
+    probe?'工作台提供本地 evaluate_patch 工具。先用空 operations 取得草稿坐标和缺陷，再对同一原始草稿试验完整增量补丁。依据返回的安装位置、接口、连通性和干涉修正几何。几何通过后，对候选补丁指定 slice:true 试切预览 STL；按各文件返回的警告改进，优先提交试算与切片均通过的补丁。每次试验互相独立。保留已确认的功能、安装结构和部件尺寸。最终 ForgeCAD 编译及导出件切片由工作台另行执行。':'',
     'Stage instructions:\n'+(body.instructions||''),
     'Stage input:\n'+input.join('\n\n')
   ].filter(Boolean).join('\n\n');
@@ -70,7 +72,7 @@ function cliFailureHints(text){
   }).filter(([,pattern])=>pattern.test(text)).map(([hint])=>hint);
 }
 
-export async function requestLocalCodex({binary,effort,model=mainLocalModel},{body:rawBody,signal},onEvent){
+export async function requestLocalCodex({binary,effort,model=mainLocalModel,assemblyProbe},{body:rawBody,signal},onEvent){
   signal?.throwIfAborted();
   if(!binary||!isAbsolute(binary)||!validLocalEffort(effort)||typeof model!=='string'||!model.trim())throw unavailable('接力配置无效');
   const body=JSON.parse(rawBody),schema=body.text?.format?.schema;
@@ -79,7 +81,8 @@ export async function requestLocalCodex({binary,effort,model=mainLocalModel},{bo
   let idleTimer;
   try{
     const schemaPath=join(directory,'schema.json'),outputPath=join(directory,'result.json');
-    const {images,prompt,usesSearch}=await makePrompt(body,directory);
+    const probe=assemblyProbe&&body.text.format.name==='hardware_design_revision';
+    const {images,prompt,usesSearch}=await makePrompt(body,directory,probe);
     if(usesSearch&&highEffortSearch(effort)&&body.text.format.name==='hardware_intake_component'){
       // A completed native tool operation buys another idle interval. The
       // caller's hard wall and user cancellation stay in force throughout.
@@ -100,6 +103,13 @@ export async function requestLocalCodex({binary,effort,model=mainLocalModel},{bo
       '--disable','apps','--disable','plugins','--disable','shell_tool',
       '--output-schema',schemaPath,'--output-last-message',outputPath];
     for(const image of images)args.push('--image',image);
+    if(probe){
+      const path=join(directory,'assembly.json');
+      await writeFile(path,JSON.stringify(assemblyProbe),{mode:0o600});
+      const entry=fileURLToPath(new URL('./assembly-probe-mcp.mjs',import.meta.url));
+      args.push('-c','mcp_servers.assembly.command='+JSON.stringify(process.execPath),
+        '-c','mcp_servers.assembly.args='+JSON.stringify([entry,path]));
+    }
     args.push('--','-');
     const env=Object.fromEntries(inheritedEnvironment.filter(name=>process.env[name]!==undefined).map(name=>[name,process.env[name]]));
     signal?.throwIfAborted();
@@ -140,6 +150,8 @@ export async function requestLocalCodex({binary,effort,model=mainLocalModel},{bo
         onEvent?.({type:'formbench.codex.status',reason:failureReason(lastFailure)});
       }
       if(event.type!=='item.completed')continue;
+      if(probe&&item?.type==='mcp_tool_call'&&item.server==='assembly'&&item.tool==='evaluate_patch')
+        onEvent?.({type:'formbench.codex.assembly-probe'});
       if(item?.type==='error'){
         lastFailure=item.message||lastFailure;
         if(/^model rerouted:/i.test(lastFailure))rerouted=true;

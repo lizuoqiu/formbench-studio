@@ -15,6 +15,7 @@ export function debugSink(env,id,{now=()=>new Date(),output=line=>console.info(l
     for(const [k,v] of Object.entries(details??{})){
       if(numeric.has(k)&&Number.isFinite(v))row[k]=v;
       if(k==='questionIndex'&&event==='discussion.recheck'&&Number.isSafeInteger(v)&&v>=0)row[k]=v;
+      if(k==='version'&&event==='fabrication.result'&&typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v))row[k]=v;
       if(labels.has(k)&&typeof v==='string'&&/^[A-Za-z][a-zA-Z0-9_.:-]{0,80}$/.test(v)&&!/^(?:sk-|Bearer|eyJ)/i.test(v))row[k]=v;
     }
     const line=JSON.stringify(row);output(line);

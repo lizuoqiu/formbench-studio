@@ -389,3 +389,10 @@ test('a workspace reload uses the saved complete assembly and rejects changed in
  const changed=structuredClone(p);changed.fitChecks[0].insertionOffsetMm=[0,0,25];
  await assert.rejects(compileCadPlan(currentCadPlan({parts,cadPlan:changed}),options),/与设计不符/);
 });
+test('a removable lid opens along its declared path while the case and board stay seated',()=>{
+ const fits=[{housingBodyIndices:[1],lidBodyIndices:[2],insertionOffsetMm:[0,0,12],lidOffsetMm:[0,0,24]}];
+ const item={placed:true,kind:'printed'};
+ assert.deepEqual(declaredExplosionOffset({...item,bodyIndex:1},{},fits),[0,0,0]);
+ assert.deepEqual(declaredExplosionOffset({...item,bodyIndex:2},{},fits),[0,0,24]);
+ assert.deepEqual(declaredExplosionOffset({...item,bodyIndex:0,kind:'reference'},{},fits),[0,0,0]);
+});
