@@ -47,6 +47,8 @@
 .entry #entry-notice .notice{width:fit-content;margin:12px 0 0;padding:5px 9px;color:#1d426d;background:#f5f9ffed;border:0;font-size:12px}
 .entry-examples{width:min(calc(100% - 48px),880px);margin:clamp(24px,4.5vh,46px) auto 0}
 .entry-hero>.entry-content>.discussion-controls,.entry-hero #entry-conversation>.discussion-controls{padding:0 5px}.entry-hero #entry-conversation>.discussion-controls .discussion-link{color:#173559;background:#f6faff;padding:4px 9px;border-radius:5px}
+.examples-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+.examples-head a{margin-bottom:13px;color:#274f8e;font-size:14px;font-weight:600;text-underline-offset:3px}
 .entry-examples h2{margin:0 0 13px;font-size:17px;font-weight:650;letter-spacing:-.035em;color:#25364a}
 .example-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .example-card{display:block;padding:0;min-width:0;overflow:hidden;text-align:left;color:#1d2c40;background:white;border:1px solid #dce3eb;border-radius:11px;transition:border-color .18s,box-shadow .18s}
