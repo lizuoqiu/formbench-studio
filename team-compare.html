@@ -17,6 +17,7 @@
     p { margin:0 0 22px; }
     .launch { display:inline-block; padding:10px 18px; border-radius:8px; background:#20523e; color:white; text-decoration:none; font-weight:650; }
     .launch:hover { background:#183f30; }
+    [hidden] { display:none !important; }
     a:focus-visible { outline:3px solid #37805a; outline-offset:3px; }
     .network { margin:24px 0 0; color:#52665c; font-size:14px; }
   </style>
@@ -27,9 +28,61 @@
     <article>
       <h1>团队试用 · 同题比较</h1>
       <p>用同一句话开始，看看 Formwork 和其他方法会怎样提问、给出哪些建议。你可以分别回答每一种方法。</p>
-      <a class="launch" href="https://scotts-macbook-pro-1347.tail613793.ts.net/compare.html" rel="noreferrer">打开比较工作台</a>
-      <p class="network">请先用受邀账号连接团队的 Tailscale 私有网络。若工作台无法打开，请确认 Tailscale 已连接，或联系邀请你的人检查试用服务器是否在线。</p>
+      <p id="instructions">首次试用请使用组织者私发给你的完整邀请链接。已经进入过工作台的同事，可以在原浏览器中继续。</p>
+      <a id="continue" class="launch" hidden rel="noreferrer">继续已开始的试用</a>
+      <p id="status" class="network" role="status">正在连接试用入口…</p>
+      <noscript><p class="network">请启用 JavaScript 后重新打开邀请链接。</p></noscript>
     </article>
   </main>
+  <script>
+    const resume = document.getElementById('continue');
+    const status = document.getElementById('status');
+    let workspaceOrigin;
+
+    function updateEntry() {
+      const here = new URL(window.location.href);
+      const fragment = new URLSearchParams(here.hash.slice(1));
+      const invite = fragment.get('invite');
+      if (here.hash && (fragment.size !== 1 || !/^[A-Za-z0-9_-]{43}$/.test(invite ?? ''))) {
+        here.hash = '';
+        window.history.replaceState(null, '', here);
+        status.hidden = false;
+        status.textContent = '邀请链接不完整。请重新打开组织者私发给你的原链接。';
+        resume.hidden = true;
+        return;
+      }
+      if (!workspaceOrigin) return;
+      const target = new URL(invite ? '/' : '/compare.html', workspaceOrigin);
+      const session = here.searchParams.get('session');
+      if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(session ?? '')) {
+        target.searchParams.set('session', session);
+      }
+      if (invite) {
+        target.hash = new URLSearchParams({invite}).toString();
+        window.location.replace(target.href);
+      } else {
+        resume.href = target.href;
+        resume.hidden = false;
+        status.hidden = true;
+      }
+    }
+
+    async function connect() {
+      try {
+        const response = await fetch('./team-origin.json', {cache:'no-store', mode:'same-origin', referrerPolicy:'no-referrer'});
+        if (response.ok) {
+          const {origin} = await response.json();
+          if (typeof origin === 'string' && /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/.test(origin)) {
+            workspaceOrigin = origin;
+          }
+        }
+      } catch { /* An unavailable configuration can be retried by refreshing. */ }
+      if (!workspaceOrigin) status.textContent = '试用入口正在连接，请稍后刷新。';
+      updateEntry();
+    }
+
+    window.addEventListener('hashchange', updateEntry);
+    connect();
+  </script>
 </body>
 </html>
