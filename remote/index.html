@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-7sYgzxfD7MiBpO/o35ITJWdqwMyqBEmunsAyOF/fQf8='">
+  <title>Formwork · 打开工作台</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:#f4f6f3;color:#192d28;font:16px/1.6 system-ui,sans-serif}
+    main{max-width:25rem;width:100%;padding:clamp(24px,6vw,40px);border:1px solid #dde4de;border-radius:22px;background:white;box-shadow:0 12px 32px #23453208}
+    strong{color:#245e50;letter-spacing:.04em}h1{font-size:1.5rem;line-height:1.3;margin:24px 0 8px}p{margin:0;color:#52645e}
+    button{display:block;background:#245e50;color:white;width:100%;border:0;border-radius:12px;font:inherit;font-weight:600;margin:24px 0 12px;padding:13px;cursor:pointer}
+    button:focus-visible{outline:3px solid #d18a37;outline-offset:4px}button:disabled{cursor:default;background:#64776e}
+    small{display:block;color:#5f706a}
+  </style>
+</head>
+<body>
+  <main>
+    <strong>Formwork</strong>
+    <h1>工作台入口</h1>
+    <p role="status">正在读取入口地址…</p>
+    <button type="button" disabled>打开工作台</button>
+    <small>如果工作台离线，请在恢复连接后回到本页重试。</small>
+    <noscript>请开启 JavaScript 后重新打开本页。</noscript>
+  </main>
+  <script>
+    'use strict';
+    const button=document.querySelector('button'), statusLine=document.querySelector('p');
+    const valid=v=>typeof v==='string'&&/^https:\/\/(?=[a-z0-9-]{1,63}\.)[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com$/.test(v)
+      &&new URL(v).origin===v;
+    let request;
+    async function resolveEntry(open=false){
+      request?.abort();request=null;
+      button.disabled=true;
+      if(location.search||!['','#personal'].includes(location.hash)){
+        statusLine.textContent='入口链接有误，请使用原始工作台链接。';
+        return;
+      }
+      const key=location.hash==='#personal'?'personal':'mentor';
+      document.querySelector('h1').textContent=key==='personal'?'个人工作台':'导师工作台';
+      if(!navigator.onLine){
+        statusLine.textContent='当前网络离线，请联网后重试。';
+        return;
+      }
+      const current=request=new AbortController();
+      const timer=setTimeout(()=>current.abort(),8000);
+      statusLine.textContent='正在读取入口地址…';
+      try{
+        const response=await fetch('./origins.json',{mode:'same-origin',credentials:'omit',cache:'no-store',
+          redirect:'error',referrerPolicy:'no-referrer',signal:current.signal});
+        if(!response.ok)throw Error();
+        const addresses=await response.json();
+        if(request!==current||current.signal.aborted)return;
+        if(!addresses||Object.keys(addresses).sort().join(',')!=='mentor,personal'||
+          !['mentor','personal'].every(k=>addresses[k]===''||valid(addresses[k]))||
+          !addresses[key]||addresses.mentor===addresses.personal){
+          statusLine.textContent='工作台正在维护，请稍后再来。';
+          return;
+        }
+        if(open){location.assign(addresses[key]+'/');return;}
+        statusLine.textContent='本页仅用于打开工作台。';
+        button.disabled=false;
+      }catch{
+        if(request===current)statusLine.textContent='暂时无法读取入口，请检查网络后刷新本页。';
+      }finally{clearTimeout(timer);}
+    }
+    button.addEventListener('click',()=>resolveEntry(true));
+    for(const event of ['online','offline','hashchange','pageshow'])addEventListener(event,()=>resolveEntry());
+  </script>
+</body>
+</html>
