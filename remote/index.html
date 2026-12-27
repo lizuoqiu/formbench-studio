@@ -4,13 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://*.trycloudflare.com; style-src 'unsafe-inline'; script-src 'sha256-ImsqLd8IbUxlHnMZiQc3V3oPjYTASKTgTehCLoFYnFw='">
-  <title>Formwork · 正在连接</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://*.trycloudflare.com; style-src 'unsafe-inline'; script-src 'sha256-kcftGcPSFNEb8OPS2re3NP018glyfgiH0A9+aXuvwQo='">
+  <title>Formwork</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:#f6f8f6;color:#192d28;font:16px/1.6 system-ui,sans-serif}
     main{max-width:26rem;width:100%;text-align:center}
-    strong{color:#245e50;letter-spacing:.04em}h1{font-size:1.45rem;line-height:1.3;margin:18px 0 10px}
+    strong{color:#245e50;letter-spacing:.04em}h1{font-size:1.4rem;line-height:1.3;margin:0}
+    main[aria-busy="true"] [role="status"]{position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px;white-space:nowrap}
+    main[aria-busy="false"] [role="status"]{margin-top:14px}
     p{margin:0;color:#52645e}button{background:#245e50;color:white;border:0;border-radius:12px;cursor:pointer;font:inherit;padding:10px 22px;margin-top:20px}
     button:focus-visible{outline:3px solid #d18a37;outline-offset:4px}
     main[aria-busy="true"] strong:before{content:"";display:inline-block;width:.75em;height:.75em;margin-right:10px;border:2px solid #cadad2;border-top-color:currentColor;border-radius:50%;animation:spin .9s linear infinite;vertical-align:-.06em}
@@ -20,16 +22,15 @@
 </head>
 <body>
   <main aria-busy="true">
-    <strong>Formwork</strong>
-    <h1>连接工作台</h1>
-    <p role="status"></p>
+    <h1><strong>Formwork</strong></h1>
+    <p role="status">正在连接…</p>
     <button type="button" hidden>重新连接</button>
     <noscript>请开启 JavaScript 后重新打开本页。</noscript>
   </main>
   <script>
     'use strict';
     const main=document.querySelector('main'),button=document.querySelector('button');
-    const statusLine=document.querySelector('p'), title=document.querySelector('h1');
+    const statusLine=document.querySelector('p');
     const valid=v=>typeof v==='string'&&/^https:\/\/(?=[a-z0-9-]{1,63}\.)[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com$/.test(v)
       &&new URL(v).origin===v;
     const direct=location.search==='?open=1';
@@ -79,7 +80,6 @@
         return;
       }
       const key=direct?access[1]:location.hash==='#personal'?'personal':'mentor';
-      title.textContent=key==='personal'?'个人工作台':'导师工作台';
       if(!navigator.onLine){
         wait('网络已断开，联网后会自动继续。');
         return;
