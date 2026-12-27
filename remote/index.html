@@ -4,70 +4,82 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-7sYgzxfD7MiBpO/o35ITJWdqwMyqBEmunsAyOF/fQf8='">
-  <title>Formwork · 打开工作台</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-yE2ApykilZ7LsSwHgc9BiNj1SpWpFtH/yvL3ZxHsjuY='">
+  <title>Formwork · 正在连接</title>
   <style>
     *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:#f4f6f3;color:#192d28;font:16px/1.6 system-ui,sans-serif}
-    main{max-width:25rem;width:100%;padding:clamp(24px,6vw,40px);border:1px solid #dde4de;border-radius:22px;background:white;box-shadow:0 12px 32px #23453208}
-    strong{color:#245e50;letter-spacing:.04em}h1{font-size:1.5rem;line-height:1.3;margin:24px 0 8px}p{margin:0;color:#52645e}
-    button{display:block;background:#245e50;color:white;width:100%;border:0;border-radius:12px;font:inherit;font-weight:600;margin:24px 0 12px;padding:13px;cursor:pointer}
-    button:focus-visible{outline:3px solid #d18a37;outline-offset:4px}button:disabled{cursor:default;background:#64776e}
-    small{display:block;color:#5f706a}
+    body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:#f6f8f6;color:#192d28;font:16px/1.6 system-ui,sans-serif}
+    main{max-width:26rem;width:100%;text-align:center}
+    strong{color:#245e50;letter-spacing:.04em}h1{font-size:1.45rem;line-height:1.3;margin:18px 0 10px}
+    p{margin:0;color:#52645e}button{background:#245e50;color:white;border:0;border-radius:12px;cursor:pointer;font:inherit;padding:10px 22px;margin-top:20px}
+    button:focus-visible{outline:3px solid #d18a37;outline-offset:4px}
+    main[aria-busy="true"] strong:before{content:"";display:inline-block;width:.75em;height:.75em;margin-right:10px;border:2px solid #cadad2;border-top-color:currentColor;border-radius:50%;animation:spin .9s linear infinite;vertical-align:-.06em}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){main[aria-busy="true"] strong:before{animation:none}}
   </style>
 </head>
 <body>
-  <main>
+  <main aria-busy="true">
     <strong>Formwork</strong>
-    <h1>工作台入口</h1>
-    <p role="status">正在读取入口地址…</p>
-    <button type="button" disabled>打开工作台</button>
-    <small>如果工作台离线，请在恢复连接后回到本页重试。</small>
+    <h1>连接工作台</h1>
+    <p role="status"></p>
+    <button type="button" hidden>重新连接</button>
     <noscript>请开启 JavaScript 后重新打开本页。</noscript>
   </main>
   <script>
     'use strict';
-    const button=document.querySelector('button'), statusLine=document.querySelector('p');
+    const main=document.querySelector('main'),button=document.querySelector('button');
+    const statusLine=document.querySelector('p'), title=document.querySelector('h1');
     const valid=v=>typeof v==='string'&&/^https:\/\/(?=[a-z0-9-]{1,63}\.)[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com$/.test(v)
       &&new URL(v).origin===v;
-    let request;
-    async function resolveEntry(open=false){
-      request?.abort();request=null;
-      button.disabled=true;
+    let request, retry, failures=0;
+    function cancel(){
+      clearTimeout(retry);
+      request?.abort();
+      request=null;
+    }
+    function wait(message,again=false){
+      main.setAttribute('aria-busy','false');
+      statusLine.textContent=message;
+      button.hidden=!again;
+      if(again)retry=setTimeout(resolveEntry,Math.min(30000,3000*2**Math.min(failures++,4)));
+    }
+    async function resolveEntry(){
+      cancel();
+      button.hidden=true;
       if(location.search||!['','#personal'].includes(location.hash)){
-        statusLine.textContent='入口链接有误，请使用原始工作台链接。';
+        wait('请使用原始工作台入口，不要在此地址附加邀请信息。');
         return;
       }
       const key=location.hash==='#personal'?'personal':'mentor';
-      document.querySelector('h1').textContent=key==='personal'?'个人工作台':'导师工作台';
+      title.textContent=key==='personal'?'个人工作台':'导师工作台';
       if(!navigator.onLine){
-        statusLine.textContent='当前网络离线，请联网后重试。';
+        wait('网络已断开，联网后会自动继续。');
         return;
       }
+      main.setAttribute('aria-busy','true');
+      statusLine.textContent='正在连接…';
       const current=request=new AbortController();
-      const timer=setTimeout(()=>current.abort(),8000);
-      statusLine.textContent='正在读取入口地址…';
+      const timer=setTimeout(()=>current.abort(),10000);
       try{
-        const response=await fetch('./origins.json',{mode:'same-origin',credentials:'omit',cache:'no-store',
-          redirect:'error',referrerPolicy:'no-referrer',signal:current.signal});
+        const response=await fetch('./origins.json?t='+Date.now(),{
+          mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error',
+          referrerPolicy:'no-referrer',signal:current.signal
+        });
         if(!response.ok)throw Error();
-        const addresses=await response.json();
-        if(request!==current||current.signal.aborted)return;
-        if(!addresses||Object.keys(addresses).sort().join(',')!=='mentor,personal'||
-          !['mentor','personal'].every(k=>addresses[k]===''||valid(addresses[k]))||
-          !addresses[key]||addresses.mentor===addresses.personal){
-          statusLine.textContent='工作台正在维护，请稍后再来。';
-          return;
-        }
-        if(open){location.assign(addresses[key]+'/');return;}
-        statusLine.textContent='本页仅用于打开工作台。';
-        button.disabled=false;
+        const routes=await response.json();
+        if(request!==current)return;
+        if(current.signal.aborted||!routes||Object.keys(routes).sort().join(',')!=='mentor,personal'||
+          !['mentor','personal'].every(k=>routes[k]===''||valid(routes[k]))||
+          !routes[key]||routes.mentor===routes.personal)throw Error();
+        location.replace(routes[key]+'/');
       }catch{
-        if(request===current)statusLine.textContent='暂时无法读取入口，请检查网络后刷新本页。';
+        if(request===current)wait('暂时连不上工作台，稍后会自动重试。',true);
       }finally{clearTimeout(timer);}
     }
-    button.addEventListener('click',()=>resolveEntry(true));
-    for(const event of ['online','offline','hashchange','pageshow'])addEventListener(event,()=>resolveEntry());
+    button.addEventListener('click',resolveEntry);
+    addEventListener('pagehide',cancel);
+    for(const event of ['pageshow','online','offline','hashchange'])addEventListener(event,resolveEntry);
   </script>
 </body>
 </html>
