@@ -1,0 +1,44 @@
+.duplex-audit-panel {
+  --da-accent:var(--accent,#24523b);
+  --da-line:#dbe4dd;
+  --da-muted:#526258;
+  font:400 14px/1.55 system-ui,sans-serif;
+  color:#22372b;
+  padding:clamp(12px,3%,20px);
+  background:#fafcf9;
+  border:1px solid var(--da-line);
+  border-radius:16px;
+  margin:12px 0;
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+  overflow-wrap:anywhere;
+  text-align:left
+}
+.duplex-audit-header,.duplex-audit-entry-head {display:flex;gap:6px 12px;flex-wrap:wrap;align-items:baseline;justify-content:space-between}
+.duplex-audit-header strong {font-size:16px}
+.duplex-audit-panel p {margin:5px 0}
+.duplex-audit-panel .duplex-audit-muted,.duplex-audit-meta {font-size:13px;color:var(--da-muted)}
+.duplex-audit-panel .duplex-audit-stats {color:var(--da-muted);margin:4px 0 12px}
+.duplex-audit-panel .duplex-audit-filters {display:flex;flex-wrap:wrap;gap:5px;padding-bottom:10px;border-bottom:1px solid var(--da-line)}
+.duplex-audit-panel .duplex-audit-filter {background:transparent;border:1px solid transparent;border-radius:9px;min-height:36px;font:inherit;font-size:13px;margin:0;padding:6px 10px;color:var(--da-muted);cursor:pointer}
+.duplex-audit-panel .duplex-audit-filter[aria-pressed=true] {background:var(--da-accent);color:white}
+.duplex-audit-panel .duplex-audit-filter[aria-pressed=false]:hover {background:#eff4ef}
+.duplex-audit-panel :is(button,summary):focus-visible {outline:2px solid var(--da-accent);outline-offset:2px}
+.duplex-audit-panel .duplex-audit-timeline {list-style:none;padding:0;margin:0}
+.duplex-audit-panel .duplex-audit-entry {padding:14px 0 12px 16px;border-bottom:1px solid var(--da-line);position:relative;margin:0}
+.duplex-audit-panel .duplex-audit-entry:last-child {border:0;padding-bottom:0}
+.duplex-audit-entry::before {position:absolute;left:0;top:1.55em;height:7px;width:7px;content:"";border-radius:50%;background:#769884}
+.duplex-audit-panel .duplex-audit-letter {white-space:pre-wrap;line-height:1.7;color:#23392d;user-select:text}
+.duplex-audit-panel .duplex-audit-detail {padding:0;margin:4px 0;background:none;border:0}
+.duplex-audit-panel .duplex-audit-detail summary {cursor:pointer;color:var(--da-accent);font:inherit;font-size:13px;line-height:1.55;padding:5px 0}
+.duplex-audit-panel .duplex-audit-detail .duplex-audit-detail {margin:2px 0 2px 5px;padding-left:10px;border-left:2px solid var(--da-line)}
+.duplex-audit-field {font-size:12px;color:var(--da-muted);margin-top:4px}
+.duplex-audit-field code {display:block;font:12px/1.55 ui-monospace,monospace;white-space:normal;overflow-wrap:anywhere;user-select:all}
+@media (max-width:520px) {
+  .duplex-audit-panel .duplex-audit-filter {min-height:42px}
+  .duplex-audit-panel .duplex-audit-detail summary {padding:8px 0}
+}
+@media (forced-colors:active) {
+  .duplex-audit-panel .duplex-audit-filter[aria-pressed=true] {border-color:Highlight}
+}

@@ -1,0 +1,143 @@
+/* Inline wiring sheet. The traces are layout lines with real text at each
+   terminal so the schematic wraps with translations, zoom and narrow screens. */
+.fw-wiring {
+  --wire-ink:#163d33;
+  --wire-soft:#486457;
+  --wire-line:#cddfd4;
+  --wire-trace:#398164;
+  --wire-paper:#f4f8f4;
+  width:100%;
+  min-width:0;
+  container:wiring / inline-size;
+  color:var(--wire-ink);
+  line-height:1.55;
+  font-size:14px;
+  overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+}
+.fw-wiring,.fw-wiring * {box-sizing:border-box}
+.fw-wiring [hidden] {display:none!important}
+.fw-wiring :is(h4,h5,p,ol) {margin:0;color:inherit}
+.fw-wiring .fw-w-block {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);padding-block:8px}
+.fw-wiring .fw-w-block+.fw-w-block {border-top:1px solid var(--wire-line);margin-top:12px;padding-top:20px}
+.fw-wiring .fw-w-heading {font-size:17px;font-weight:650;line-height:1.45}
+.fw-wiring .fw-w-note,.fw-wiring .fw-w-source {font-size:13px;color:var(--wire-soft);line-height:1.6}
+.fw-wiring .fw-w-note+.fw-w-note {margin-top:-7px}
+.fw-w-quick {
+  display:grid;
+  gap:10px;
+  border:1px solid var(--wire-line);
+  border-radius:14px;
+  padding:16px;
+  background-color:var(--wire-paper);
+  background-image:radial-gradient(#9cbaa655 .8px,transparent .9px);
+  background-size:13px 13px;
+}
+.fw-w-route,.fw-w-pair {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(56px,28%) minmax(0,1fr);
+  align-items:center;
+}
+.fw-w-route>strong {
+  text-align:center;
+  font-size:14px;
+  color:#194637;
+  background:white;
+  border:1px solid #aecabc;
+  border-radius:9px;
+  padding:9px 7px;
+  box-shadow:0 2px 0 #e0e9df;
+}
+.fw-w-cable,.fw-w-lead {display:flex;justify-content:center;align-items:center;text-align:center;position:relative;min-width:0}
+.fw-w-cable {
+  margin-inline:2px;
+  font-size:12px;
+  font-weight:550;
+  color:#2e664e;
+  display:grid;
+  align-self:center;
+  background:linear-gradient(var(--wire-trace),var(--wire-trace)) center / 100% 2px no-repeat;
+}
+.fw-w-cable::before,.fw-w-cable::after,
+.fw-w-lead::before,.fw-w-lead::after,
+.fw-w-bus .fw-w-terminal::before {
+  content:"";position:absolute;top:50%;width:7px;height:7px;background:#fff;
+  border:2px solid var(--wire-trace);border-radius:50%;box-sizing:border-box;transform:translateY(-50%);
+}
+.fw-w-cable::before,.fw-w-lead::before {left:-4px}
+.fw-w-cable::after,.fw-w-lead::after {right:-4px}
+.fw-w-cable>span {background:var(--wire-paper);padding-inline:6px;margin-inline:9px}
+.fw-wiring .fw-w-steps {list-style:decimal;padding-inline-start:1.65em;display:grid;gap:5px;font-size:14px}
+.fw-w-steps li {padding-left:2px}
+.fw-w-steps li::marker {font-weight:650;color:#43765f}
+.fw-w-bar {display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--wire-line);padding-top:15px;margin-top:2px;margin-bottom:-6px}
+.fw-w-bar h5 {font-size:15px;font-weight:650}
+.fw-w-bar>span {font-size:12px;color:var(--wire-soft)}
+.fw-w-tabs {display:flex;flex-wrap:wrap;gap:6px}
+.fw-wiring .fw-w-tabs button {
+  appearance:none;
+  background:#fff;
+  border:1px solid var(--wire-line);
+  border-radius:18px;
+  min-height:34px;
+  color:#35564a;
+  max-width:100%;
+  padding:5px 12px;
+  font:inherit;
+  font-size:13px;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  cursor:pointer;
+}
+.fw-wiring .fw-w-tabs button[aria-pressed="true"] {background:#265c47;border-color:#265c47;color:white}
+.fw-wiring .fw-w-tabs button[aria-pressed="false"]:hover {background:var(--wire-paper)}
+.fw-wiring :is(summary,button,.fw-w-scroll):focus-visible {outline:2px solid #22724e;outline-offset:2px}
+.fw-w-drawing {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.fw-w-group {overflow:hidden;margin:0;border:1px solid var(--wire-line);border-radius:12px;background:white}
+.fw-w-pair {font-size:14px;padding:9px 13px;min-height:44px}
+.fw-w-pair>:last-child {text-align:end}
+.fw-w-pair+.fw-w-pair {border-top:1px solid #e5eee8}
+.fw-w-caps,.fw-w-junction {background:var(--wire-paper);font-size:13px;min-height:39px}
+.fw-w-lead {
+  min-height:1.5em;
+  background:linear-gradient(var(--wire-trace),var(--wire-trace)) center / 100% 1.5px no-repeat;
+  margin-inline:8px;
+}
+.fw-w-lead small {color:var(--wire-soft);background:white;margin-inline:7px;padding:2px 5px;font-size:12px;line-height:1.3}
+.fw-w-terminal strong {font-weight:600;white-space:normal}
+.fw-w-junction,.fw-w-bus .fw-w-terminal,.fw-w-single .fw-w-terminal {display:flex;align-items:center;gap:10px;justify-content:space-between;padding:9px 13px}
+.fw-w-junction>span {color:var(--wire-soft);font-size:12px;flex:none}
+.fw-w-bus {padding:3px 0}
+.fw-w-bus .fw-w-terminal {position:relative;padding-left:44px;min-height:42px}
+.fw-w-bus .fw-w-terminal::before {left:15px;z-index:1}
+.fw-w-bus .fw-w-terminal::after {
+  content:"";position:absolute;left:18px;top:0;bottom:0;width:17px;
+  background:linear-gradient(var(--wire-trace),var(--wire-trace)) left center / 1.5px 100% no-repeat,
+    linear-gradient(var(--wire-trace),var(--wire-trace)) center / 100% 1.5px no-repeat;
+}
+.fw-w-bus .fw-w-terminal:first-child::after {clip-path:inset(calc(50% - 1px) 0 0 0)}
+.fw-w-bus .fw-w-terminal:last-child::after {clip-path:inset(0 0 calc(50% - 1px) 0)}
+.fw-w-ref {font-size:13px;color:var(--wire-soft)}
+.fw-w-bus strong {text-align:end}
+.fw-wiring .fw-w-raw {margin:0;background:transparent;padding:0;border:0}
+.fw-wiring .fw-w-raw>summary {font-size:13px;line-height:1.5;padding:6px 0;cursor:pointer;color:var(--wire-soft);font-weight:500;white-space:normal}
+.fw-w-scroll {overflow:auto;max-height:340px;max-width:100%;margin-block:5px}
+.fw-w-scroll table {width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
+.fw-w-scroll :is(td,th) {padding:7px;text-align:start;vertical-align:top;border:1px solid var(--wire-line);white-space:normal;overflow-wrap:anywhere}
+.fw-w-scroll th {background:var(--wire-paper);font-weight:600}
+.fw-w-scroll th:first-child:nth-last-child(2) {width:33%}
+.fw-wiring .fw-w-quote {margin-top:6px;border-left:2px solid var(--wire-line);padding-inline-start:8px;font:12px/1.6 ui-monospace,monospace;color:var(--wire-soft)}
+@container wiring (max-width:440px) {
+  .fw-w-quick {padding:10px}
+  .fw-w-route>strong {font-size:13px;padding:8px 4px}
+  .fw-w-route,.fw-w-pair {grid-template-columns:minmax(0,1fr) minmax(45px,25%) minmax(0,1fr)}
+  .fw-w-pair {padding:9px;font-size:13px}
+  .fw-w-cable>span,.fw-w-lead small {margin-inline:5px;padding-inline:2px}
+  .fw-w-lead {margin-inline:5px}
+  .fw-w-caps {font-size:12px}
+  .fw-wiring .fw-w-tabs button {min-height:40px;padding:6px 10px}
+}
+@media(forced-colors:active) {
+  .fw-w-cable,.fw-w-lead {border-block:1px solid CanvasText}
+  .fw-wiring .fw-w-tabs button[aria-pressed="true"] {outline:2px solid Highlight}
+}

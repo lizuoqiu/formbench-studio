@@ -9,6 +9,19 @@ await cp('team-origin.json','dist/team-origin.json');
 await mkdir('dist/remote');
 await cp('remote/index.html','dist/remote/index.html');
 await cp('remote/origins.json','dist/remote/origins.json');
+await mkdir('dist/remote/ui/assets',{recursive:true});
+for(const asset of [
+  "chat.7ff5e3f126ac7c110815.html",
+  "workbench-chat.b5c12c924827c56957b6.css",
+  "workbench-chat.entry.aa0f1f0db8dfe39936f1.js",
+  "workbench-duplex-contents.7a177d52886ba649adf5.css",
+  "workbench-duplex-debug.1bb41d77e5137f2bea78.css",
+  "workbench-duplex-viewer.8f55e7dd0d81b00835d0.css",
+  "workbench-principle.af6e8029e14abb4663e2.css",
+  "workbench-wiring.b89a18f070d537374e96.css"
+]){
+  await cp('workbench-ui-v1/assets/'+asset,'dist/remote/ui/assets/'+asset);
+}
 await cp('consumer-intake.js','dist/consumer-intake.js');
 await cp('consumer-intake-session.js','dist/consumer-intake-session.js');
 await cp('kinematic-urdf.js','dist/kinematic-urdf.js');
