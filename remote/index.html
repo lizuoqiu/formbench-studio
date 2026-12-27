@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-yE2ApykilZ7LsSwHgc9BiNj1SpWpFtH/yvL3ZxHsjuY='">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://*.trycloudflare.com; style-src 'unsafe-inline'; script-src 'sha256-ImsqLd8IbUxlHnMZiQc3V3oPjYTASKTgTehCLoFYnFw='">
   <title>Formwork · 正在连接</title>
   <style>
     *{box-sizing:border-box}
@@ -32,6 +32,29 @@
     const statusLine=document.querySelector('p'), title=document.querySelector('h1');
     const valid=v=>typeof v==='string'&&/^https:\/\/(?=[a-z0-9-]{1,63}\.)[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com$/.test(v)
       &&new URL(v).origin===v;
+    const direct=location.search==='?open=1';
+    let access=null;
+    function readBookmark(){
+      const encoded=location.hash;
+      history.replaceState(null,'',location.pathname+location.search);
+      access=/^#v1\.(mentor|personal)\.([A-Za-z0-9_-]{43})$/.exec(encoded);
+    }
+    if(direct)readBookmark();
+    const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0));
+    const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    async function signIn(site,role,credential,signal){
+      const data=bytes(credential);
+      if(encode(data)!==credential)throw Error();
+      const key=await crypto.subtle.importKey('raw',data,{name:'HMAC',hash:'SHA-256'},false,['verify','sign']);
+      const res=await fetch(site+'/_formwork/entry/v1',{mode:'cors',credentials:'omit',
+        cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
+      if(!res.ok)throw Error();
+      const {nonce,proof}=await res.json();
+      if(![nonce,proof].every(s=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s)))throw Error();
+      const message=purpose=>new TextEncoder().encode(['formwork-entry-v1',purpose,role,site,nonce].join('\n'));
+      if(!await crypto.subtle.verify('HMAC',key,bytes(proof),message('host')))throw Error();
+      return encode(await crypto.subtle.sign('HMAC',key,message('join')));
+    }
     let request, retry, failures=0;
     function cancel(){
       clearTimeout(retry);
@@ -47,11 +70,15 @@
     async function resolveEntry(){
       cancel();
       button.hidden=true;
-      if(location.search||!['','#personal'].includes(location.hash)){
+      if(direct&&!access){
+        wait('请重新打开收到的完整直达链接。');
+        return;
+      }
+      if(!direct&&(location.search||!['','#personal'].includes(location.hash))){
         wait('请使用原始工作台入口，不要在此地址附加邀请信息。');
         return;
       }
-      const key=location.hash==='#personal'?'personal':'mentor';
+      const key=direct?access[1]:location.hash==='#personal'?'personal':'mentor';
       title.textContent=key==='personal'?'个人工作台':'导师工作台';
       if(!navigator.onLine){
         wait('网络已断开，联网后会自动继续。');
@@ -60,7 +87,7 @@
       main.setAttribute('aria-busy','true');
       statusLine.textContent='正在连接…';
       const current=request=new AbortController();
-      const timer=setTimeout(()=>current.abort(),10000);
+      const timer=setTimeout(()=>current.abort(),22000);
       try{
         const response=await fetch('./origins.json?t='+Date.now(),{
           mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error',
@@ -72,14 +99,18 @@
         if(current.signal.aborted||!routes||Object.keys(routes).sort().join(',')!=='mentor,personal'||
           !['mentor','personal'].every(k=>routes[k]===''||valid(routes[k]))||
           !routes[key]||routes.mentor===routes.personal)throw Error();
-        location.replace(routes[key]+'/');
+        const site=routes[key];
+        const ticket=direct?await signIn(site,key,access[2],current.signal):null;
+        if(request!==current||current.signal.aborted)return;
+        location.replace(site+'/'+(ticket?'#invite='+ticket:''));
       }catch{
         if(request===current)wait('暂时连不上工作台，稍后会自动重试。',true);
       }finally{clearTimeout(timer);}
     }
     button.addEventListener('click',resolveEntry);
-    addEventListener('pagehide',cancel);
-    for(const event of ['pageshow','online','offline','hashchange'])addEventListener(event,resolveEntry);
+    addEventListener('pagehide',()=>{cancel();access=null;});
+    addEventListener('hashchange',()=>{if(direct)readBookmark();resolveEntry();});
+    for(const event of ['pageshow','online','offline'])addEventListener(event,resolveEntry);
   </script>
 </body>
 </html>
