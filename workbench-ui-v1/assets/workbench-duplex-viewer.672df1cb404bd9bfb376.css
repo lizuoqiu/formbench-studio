@@ -1,0 +1,700 @@
+/* Only the signed hardware card uses this layout. The generic viewer keeps
+   its own title, playback controls and framing in other parts of the app. */
+.duplex-viewer {
+  container:duplex-cad / inline-size;
+  --dv-ink:#183b32;
+  --dv-muted:#526d64;
+  --dv-line:#dae6e0;
+  margin-block:14px;
+  min-width:0;
+  width:100%;
+  line-height:1.5;
+  color:var(--dv-ink);
+  border:1px solid var(--dv-line);
+  border-radius:18px;
+  background:#fff;
+  overflow:hidden;
+}
+.duplex-viewer,.duplex-viewer * {box-sizing:border-box}
+.duplex-viewer [hidden] {display:none!important}
+.duplex-viewer .dv-header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px;
+  padding:14px 16px;
+}
+.duplex-viewer .dv-title {
+  font:inherit;
+  font-size:17px;
+  font-weight:660;
+  line-height:1.4;
+  color:var(--dv-ink);
+  margin:0;
+}
+.duplex-viewer .dv-tabs {
+  display:flex;
+  min-width:0;
+  gap:2px;
+  align-items:stretch;
+  padding:3px;
+  border-radius:12px;
+  background:#f0f5f2;
+}
+.duplex-viewer button.dv-tab,.duplex-viewer button.dv-retry {
+  color:var(--dv-muted);
+  cursor:pointer;
+  border-radius:9px;
+  padding:7px 14px;
+  min-height:34px;
+  border:1px solid transparent;
+  background:transparent;
+  font:inherit;
+  font-size:13px;
+  line-height:1.3;
+  font-weight:540;
+  touch-action:manipulation;
+}
+.duplex-viewer button.dv-tab:hover {color:var(--dv-ink)}
+.duplex-viewer button.dv-tab[aria-pressed=true] {
+  background:#fff;
+  border-color:#dbe5df;
+  box-shadow:0 1px 3px #143c2d12;
+  font-weight:660;
+  color:#17513b;
+}
+.duplex-viewer :is(.dv-tab,.dv-retry):focus-visible {outline:2px solid #367453;outline-offset:1px}
+.duplex-viewer .dv-status {
+  padding:8px 16px 15px;
+  margin:0;
+  font-size:14px;
+  color:var(--dv-muted);
+  overflow-wrap:anywhere;
+}
+.duplex-viewer button.dv-retry {border-color:var(--dv-line);margin:0 16px 15px;background:#f0f6ef}
+.duplex-viewer .dv-wiring-host {padding:8px clamp(10px,2.1%,18px) 12px;box-sizing:border-box}
+.duplex-viewer :is(.dv-cad,.dv-view,.dv-wiring-host) {min-width:0;max-width:100%}
+.duplex-viewer .dv-note {
+  margin:0;
+  padding:10px 16px;
+  background:#f8faf6;
+  color:#53675b;
+  border-top:1px solid var(--dv-line);
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.duplex-viewer .dv-sources {display:flex;flex-wrap:wrap;gap:4px 14px}
+.duplex-viewer .dv-note-text+.dv-sources {margin-top:5px}
+.duplex-viewer a.dv-source {
+  color:#1c634d;
+  font-weight:570;
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.duplex-viewer a.dv-source::after {content:" ↗";font-size:.9em}
+.duplex-viewer .scene-viewer {
+  --sv-border:var(--dv-line);
+  --sv-ink:var(--dv-ink);
+  --sv-soft:var(--dv-muted);
+  margin:0;
+  box-shadow:none;
+  border:0;
+  border-radius:0;
+}
+.duplex-viewer .sv-head {
+  border-top:1px solid var(--dv-line);
+  padding:7px 12px 7px 16px;
+  gap:8px;
+}
+.duplex-viewer .sv-head .sv-hint {position:static;color:var(--dv-muted);font-size:12px}
+.duplex-viewer .sv-tools {margin-left:auto;gap:5px}
+.duplex-viewer .sv-tools .sv-button {font-size:13px;padding:5px 9px;min-height:34px}
+.duplex-viewer .sv-tools .sv-show-all:disabled {display:none}
+.duplex-viewer .sv-stage {
+  background:
+    linear-gradient(90deg,#91b1c922 1px,transparent 1px) center / 80px 80px,
+    linear-gradient(#91b1c922 1px,transparent 1px) center / 80px 80px,
+    linear-gradient(90deg,#aabfc627 1px,transparent 1px) center / 16px 16px,
+    linear-gradient(#aabfc627 1px,transparent 1px) center / 16px 16px,
+    radial-gradient(ellipse at 46% 45%,#fcfefc,#f1f6f7);
+}
+.duplex-viewer .sv-stage .scene-viewer-canvas {filter:drop-shadow(0 6px 5px #223f4e20)}
+.duplex-viewer .sv-panel-title {justify-content:space-between}
+.duplex-viewer .sv-count {
+  min-width:22px;
+  color:#436356;
+  padding:1px 6px;
+  background:#f0f5f2;
+  border-radius:6px;
+  text-align:center;
+}
+.duplex-viewer .sv-parts .sv-part.sv-hover:not([aria-pressed=true]) {background:#edf4f0;color:#16482c}
+.duplex-viewer .sv-part .sv-label {white-space:normal;overflow-wrap:anywhere}
+.duplex-viewer .sv-details {min-height:72px;padding:12px 16px}
+.duplex-viewer .sv-copy {flex:1 1 auto}
+.duplex-viewer .sv-part-actions {display:flex;flex-wrap:wrap;gap:6px;flex:none}
+.duplex-viewer .sv-part-actions .sv-button {flex:1 1 auto}
+.duplex-viewer .sv-part-actions:not(:has(button:not([hidden]))) {display:none}
+@container duplex-cad (max-width:540px) {
+  .duplex-viewer .dv-header {padding:12px;flex-direction:column;align-items:stretch;gap:8px}
+  .duplex-viewer .dv-title {font-size:16px}
+  .duplex-viewer .dv-tabs .dv-tab {flex:1 1 0;min-width:0;padding:6px 2px;min-height:38px}
+  .duplex-viewer .sv-head {padding:6px 10px;gap:5px}
+  .duplex-viewer .sv-head .sv-hint {font-size:12px}
+  .duplex-viewer .sv-head .sv-tools {width:auto;flex-wrap:nowrap}
+  .duplex-viewer .sv-head .sv-tools .sv-button {padding:5px 8px;min-height:38px}
+  .duplex-viewer .sv-details {flex-direction:column;align-items:stretch;padding:10px 12px;min-height:65px}
+  .duplex-viewer .sv-part-actions {width:100%}
+  .duplex-viewer .sv-details .sv-copy {flex:none}
+  .duplex-viewer .sv-parts {max-height:128px}
+  .duplex-viewer .sv-parts .sv-part {min-height:40px}
+  .duplex-viewer .sv-body {--sv-height:clamp(228px,72cqi,324px)}
+  .duplex-viewer .dv-note {padding:9px 12px}
+}
+@container duplex-cad (max-width:415px) {
+  .duplex-viewer .sv-head .sv-hint {display:none}
+  .duplex-viewer .sv-head .sv-tools {width:100%;margin:0}
+  .duplex-viewer .sv-head .sv-tools .sv-button {flex:1 1 auto}
+}
+@container duplex-cad (max-width:310px) {
+  .duplex-viewer .sv-tools .sv-button svg,.duplex-viewer .sv-part-actions .sv-button svg {display:none}
+  .duplex-viewer .sv-tools {gap:3px}
+  .duplex-viewer .sv-tools .sv-button {font-size:12px;padding:5px}
+}
+
+.duplex-viewer .dv-surface-tip {
+  pointer-events:none;
+  position:absolute;
+  left:12px;
+  z-index:2;
+  max-width:min(260px,calc(100% - 70px));
+  padding:9px 12px;
+  font-size:13px;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+  color:#fff;
+  background:#193d35f5;
+  box-shadow:0 4px 20px #122d241f;
+  border-radius:11px;
+}
+.duplex-viewer .dv-surface-tip strong {display:block;margin-bottom:2px;color:inherit}
+.duplex-viewer .dv-surface-tip span {color:#e1f3eb;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.duplex-viewer .dv-surface-tip[data-placement=top] {top:12px}
+.duplex-viewer .dv-surface-tip[data-placement=bottom] {bottom:12px}
+
+/* An authored stroke is separate from the disassembly tools. The transport
+   stays next to the canvas when the parts panel wraps below it. */
+.duplex-viewer .sv-motion-viewport {min-width:0}
+.duplex-viewer .sv-motion-bar {
+  display:grid;
+  gap:6px;
+  padding:11px 16px 12px;
+  border-top:1px solid var(--dv-line);
+  background:#f8fbf9;
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.duplex-viewer .sv-motion-summary,
+.duplex-viewer .sv-motion-controls {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:12px;
+}
+.duplex-viewer .sv-motion-summary {gap:8px}
+.duplex-viewer .sv-motion-kind {
+  font-size:12px;
+  color:#285e44;
+  background:#e4f1e9;
+  border-radius:6px;
+  padding:2px 7px;
+}
+.duplex-viewer .sv-motion-label {color:var(--dv-ink);font-size:14px;font-weight:620;line-height:1.4}
+.duplex-viewer .sv-motion-percent {color:#366455;font-size:13px;font-variant-numeric:tabular-nums}
+.duplex-viewer .sv-motion-track {min-width:0}
+.duplex-viewer .sv-motion-range {
+  display:block;
+  box-sizing:border-box;
+  width:100%;
+  min-width:0;
+  height:30px;
+  margin:0;
+  padding:0;
+  accent-color:#267352;
+  cursor:pointer;
+  touch-action:pan-y;
+}
+.duplex-viewer .sv-motion-range:focus-visible {outline:2px solid #367453;outline-offset:1px;border-radius:6px}
+.duplex-viewer .sv-motion-range:disabled {cursor:default;opacity:.55}
+.duplex-viewer .sv-motion-ends {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:12px;
+  font-size:12px;
+  line-height:1.35;
+  color:var(--dv-muted);
+}
+.duplex-viewer .sv-motion-end {text-align:end}
+.duplex-viewer .sv-motion-bar button.sv-motion {
+  color:white;
+  background:#226044;
+  padding-inline:13px;
+  min-height:40px;
+}
+.duplex-viewer .sv-motion-bar button.sv-motion:enabled:hover {color:#fff;background:#153e2b}
+.duplex-viewer .sv-motion-bar button.sv-motion:focus-visible {outline-color:white}
+.duplex-viewer .sv-motion-bar button.sv-motion-reset {min-height:40px;background:#e8f0eb}
+.duplex-viewer .sv-motion-note,.duplex-viewer .sv-motion-blocked {font-size:12px;color:var(--dv-muted)}
+.duplex-viewer .sv-parts .sv-part[data-moving=true] .sv-dot {outline:1px solid #447b61;outline-offset:2px}
+@container scene-viewer (min-width:630px) {
+  .duplex-viewer .sv-motion-viewport+.sv-panel {height:auto;min-height:0;contain:size}
+}
+@container scene-viewer (max-width:440px) {
+  .duplex-viewer .sv-motion-bar {padding:10px 12px}
+  .duplex-viewer .sv-motion-controls {gap:9px}
+  .duplex-viewer .sv-motion-bar button.sv-motion {padding-inline:9px}
+  .duplex-viewer .sv-motion-range {height:36px}
+  .duplex-viewer .sv-motion-ends {gap:6px}
+  .duplex-viewer .sv-motion-bar button.sv-motion-reset {padding:7px;width:40px}
+  .duplex-viewer .sv-motion-reset .sv-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+
+/* Size the controls to the canvas column, independently of the parts panel. */
+.duplex-viewer .sv-travel {
+  container:sv-travel / inline-size;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:7px;
+  min-width:0;
+}
+.duplex-viewer .sv-travel-head {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+.duplex-viewer .sv-travel-head strong {color:var(--dv-ink);font-size:14px;font-weight:650}
+.duplex-viewer .sv-travel-hint {color:var(--dv-muted);font-size:12px}
+.duplex-viewer .sv-travel-list {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:start;
+  gap:8px;
+}
+.duplex-viewer .sv-travel-row {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) fit-content(44%);
+  column-gap:8px;
+  align-items:center;
+  min-width:0;
+  padding:3px 11px;
+  border:1px solid #cddfd6;
+  border-radius:10px;
+  background:white;
+  font-variant-numeric:tabular-nums;
+}
+.duplex-viewer .sv-travel-row:only-child {grid-column:1/-1}
+.duplex-viewer .sv-travel-row[data-active=true] {
+  background:#f0faf4;
+  border-color:#418564;
+  box-shadow:inset 3px 0 #418564;
+}
+.duplex-viewer .sv-travel-row button.sv-travel-name {
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:7px;
+  min-width:0;
+  min-height:36px;
+  padding:3px 4px;
+  color:var(--dv-ink);
+  background:transparent;
+  border:0;
+  border-radius:6px;
+  font:inherit;
+  font-weight:640;
+  text-align:start;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  cursor:pointer;
+  touch-action:manipulation;
+}
+.duplex-viewer .sv-travel-name::before {
+  content:"";
+  flex:none;
+  width:8px;
+  height:8px;
+  border:1.5px solid #688779;
+  border-radius:50%;
+}
+.duplex-viewer .sv-travel-row[data-active=true] .sv-travel-name::before {
+  background:#206047;
+  border-color:#206047;
+  box-shadow:inset 0 0 0 1.5px white;
+}
+.duplex-viewer .sv-travel-value {
+  padding:2px 8px;
+  border-radius:6px;
+  font-size:14px;
+  font-weight:650;
+  color:#245840;
+  background:#eaf4ee;
+  text-align:end;
+}
+.duplex-viewer .sv-travel-row[data-active=true] .sv-travel-value {color:white;background:#226044}
+.duplex-viewer .sv-travel-controls {
+  grid-column:1/-1;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:9px;
+  color:#405f54;
+  font-size:12px;
+  font-weight:560;
+}
+.duplex-viewer .sv-travel-max {text-align:end}
+.duplex-viewer input.sv-travel-range {
+  display:block;
+  min-width:0;
+  width:100%;
+  height:38px;
+  margin:0;
+  padding:0;
+  accent-color:#226c4c;
+  cursor:grab;
+  touch-action:pan-y;
+}
+.duplex-viewer input.sv-travel-range:enabled:active {cursor:grabbing}
+.duplex-viewer .sv-travel :is(button,input):disabled {opacity:.58;cursor:default}
+.duplex-viewer .sv-travel-members {grid-column:1/-1;border-top:1px solid var(--dv-line)}
+.duplex-viewer .sv-travel-members>summary,
+.duplex-viewer .sv-motion-more>summary {
+  min-height:36px;
+  padding:8px 3px;
+  border-radius:6px;
+  color:#285a45;
+  font-weight:580;
+  cursor:pointer;
+  touch-action:manipulation;
+}
+.duplex-viewer .sv-travel-members>summary {font-size:12px}
+.duplex-viewer .sv-travel-members[open] .sv-travel-part {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) fit-content(44%);
+  gap:10px;
+  padding:5px 3px;
+  color:var(--dv-muted);
+  font-size:12px;
+}
+.duplex-viewer .sv-travel-part output {color:var(--dv-ink);font-weight:580;text-align:end}
+.duplex-viewer .sv-travel-row[data-synchronous=true] .sv-travel-part {overflow-wrap:anywhere}
+.duplex-viewer .sv-travel-extent {display:block;font-size:inherit;color:var(--dv-muted)}
+.duplex-viewer .sv-motion-more[open]>.sv-motion-extras {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding-top:6px}
+.duplex-viewer :is(.sv-travel-name,.sv-travel-range,.sv-travel-members>summary,.sv-motion-more>summary):focus-visible {
+  outline:2px solid #215c42;
+  outline-offset:1px;
+}
+@media (hover:hover) {
+  .duplex-viewer :is(.sv-travel-name:enabled,.sv-travel-members>summary,.sv-motion-more>summary):hover {background:#e3f1e9}
+}
+@media (pointer:coarse) {
+  .duplex-viewer .sv-travel-row button.sv-travel-name,
+  .duplex-viewer :is(.sv-travel-range,.sv-travel-members>summary,.sv-motion-more>summary) {min-height:44px}
+}
+@media (forced-colors:active) {
+  .duplex-viewer .sv-travel-row[data-active=true] {outline:2px solid Highlight}
+}
+@container sv-travel (max-width:567px) {
+  .duplex-viewer .sv-travel-list {grid-template-columns:minmax(0,1fr);gap:6px}
+}
+@container sv-travel (max-width:255px) {
+  .duplex-viewer .sv-travel-controls {grid-template-columns:1fr 1fr;row-gap:0}
+  .duplex-viewer input.sv-travel-range {grid-area:1/1/2/-1}
+}
+
+/* Feedback grows below the buttons so stepping through an action never
+   moves its own target. */
+.duplex-viewer .sv-actions {
+  order:-1;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:6px;
+  min-width:0;
+  padding-bottom:8px;
+  border-bottom:1px solid var(--dv-line);
+}
+.duplex-viewer .sv-action-heading {display:flex;align-items:baseline;gap:9px}
+.duplex-viewer .sv-action-title {flex:none;color:var(--dv-ink);font-size:14px;font-weight:620}
+.duplex-viewer .sv-action-context {min-width:0;font-size:12px;color:var(--dv-muted)}
+.duplex-viewer .sv-action-list {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr));
+  gap:6px;
+}
+.duplex-viewer .sv-actions button.sv-action-trigger {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 7px;
+  align-content:center;
+  gap:4px;
+  min-height:44px;
+  padding:4px 7px;
+  background:white;
+  border-color:#c4d8cd;
+  color:var(--dv-ink);
+  font-weight:640;
+  text-align:start;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+/* The button's title and accessible name retain the full trigger. */
+.duplex-viewer .sv-action-cue {
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+  white-space:nowrap;
+}
+.duplex-viewer .sv-part[data-interactive=true]:not(.sv-muted):not([data-extent])::after {
+  content:"";
+  flex:none;
+  width:5px;
+  height:5px;
+  margin-inline-start:auto;
+  border:solid currentColor;
+  border-width:1.5px 1.5px 0 0;
+  transform:rotate(45deg);
+  opacity:.76;
+}
+.duplex-viewer .sv-actions button.sv-action-trigger::after {
+  content:"";
+  grid-area:1/2;
+  justify-self:end;
+  border-block:5px solid transparent;
+  border-inline-start:7px solid currentColor;
+  opacity:.76;
+}
+.duplex-viewer .sv-actions button.sv-action-trigger[data-related=true] {
+  border-color:#75aa8d;
+  background:#e6f4eb;
+  color:#194f37;
+}
+.duplex-viewer .sv-actions button.sv-action-trigger[aria-pressed=true] {
+  color:white;
+  background:#226044;
+  border-color:#194d36;
+}
+.duplex-viewer [data-action-state=done] button.sv-action-trigger[aria-pressed=true]::after {
+  width:5px;
+  height:10px;
+  margin-inline-end:2px;
+  border:solid currentColor;
+  border-width:0 2px 2px 0;
+  transform:rotate(45deg);
+  opacity:1;
+}
+@media (hover:hover) {
+  .duplex-viewer .sv-actions button.sv-action-trigger:enabled:hover {border-color:#347855;box-shadow:0 2px 5px #153e2b12}
+}
+.duplex-viewer .sv-actions button.sv-action-trigger:enabled:active {box-shadow:inset 0 2px 5px #112c2938}
+@media (prefers-reduced-motion:no-preference) {
+  .duplex-viewer .sv-actions button.sv-action-trigger:enabled:active {transform:translateY(1px)}
+}
+.duplex-viewer .sv-actions button.sv-action-trigger:focus-visible {outline:2px solid #215c42;outline-offset:2px}
+.duplex-viewer .sv-actions button.sv-action-trigger:disabled {opacity:.68}
+.duplex-viewer .sv-action-feedback,
+.duplex-viewer .sv-action-warning {
+  padding:5px 9px;
+  border-inline-start:3px solid #438465;
+  border-radius:2px 8px 8px 2px;
+  color:#194d36;
+  background:#e6f3eb;
+  line-height:1.45;
+  white-space:pre-line;
+}
+.duplex-viewer [data-action-state=paused] .sv-action-feedback {
+  border-color:#779088;
+  color:#3b584e;
+  background:#eaf0ed;
+}
+.duplex-viewer .sv-action-warning {border-color:#c18a3f;color:#704411;background:#fff5e4}
+.duplex-viewer .sv-actions :is(.sv-action-feedback,.sv-action-warning,.sv-action-cue):empty {display:none}
+@media (forced-colors:active) {
+  .duplex-viewer .sv-actions button.sv-action-trigger[data-related=true] {border-style:dashed}
+  .duplex-viewer .sv-actions button.sv-action-trigger[aria-pressed=true] {border:3px double Highlight}
+}
+/* A scrolling grid must not shrink a wrapped name or travel range to
+   the minimum button height when the list is longer than the panel. */
+.duplex-viewer .sv-parts {grid-auto-rows:max-content}
+.duplex-viewer .sv-parts .sv-part[data-extent] {
+  height:auto;
+  white-space:normal;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  column-gap:9px;
+  row-gap:1px;
+  justify-items:start;
+}
+.duplex-viewer .sv-parts .sv-part[data-extent]::after {
+  grid-column:2;
+  content:attr(data-extent);
+  min-width:0;
+  max-width:100%;
+  font-size:11.5px;
+  font-weight:500;
+  font-variant-numeric:tabular-nums;
+  color:#286244;
+  overflow-wrap:anywhere;
+}
+.duplex-viewer .sv-parts .sv-part[data-travel=true]:not([aria-pressed=true]) {background:#dff2e7}
+.duplex-viewer .sv-parts .sv-part[data-extent][aria-pressed=true]::after {color:inherit}
+.duplex-viewer .sv-parts .sv-part[data-extent][hidden]{display:none}
+
+/* The hardware viewer keeps labeling, picking and movement in one viewport. */
+.duplex-viewer [data-annotated=true] .sv-body {--sv-height:clamp(390px,54cqi,560px)}
+.duplex-viewer [data-parts-open=false] .sv-body {grid-template-columns:minmax(0,1fr)}
+.duplex-viewer [data-annotated=true] .sv-head .sv-tools {flex-wrap:wrap}
+.duplex-viewer [data-annotated=true] .sv-zoom {z-index:4}
+.duplex-viewer [data-annotated=true] .sv-stage .scene-viewer-canvas {filter:none}
+.duplex-viewer [data-wiring=true] :is(.sv-annotations,.sv-motion-bar,.sv-part-actions,.sv-explode,.sv-toggle-labels,.sv-next-labels,.sv-hint) {display:none}
+.duplex-viewer .sv-annotations,.duplex-viewer .sv-leaders {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  overflow:hidden;
+  pointer-events:none;
+}
+.duplex-viewer .sv-annotations {
+  --label-color:#006a5b;
+  z-index:2;
+  user-select:none;
+  -webkit-user-select:none;
+}
+.duplex-viewer .sv-leader {
+  stroke:#28786edb;
+  stroke-width:1.1;
+  fill:none;
+  filter:drop-shadow(0 .5px .5px white);
+}
+.duplex-viewer .sv-leader[data-kind=linked] {stroke-dasharray:5 3}
+.duplex-viewer .sv-leader[data-kind=fixed] {stroke:#74837e}
+.duplex-viewer .sv-leader[data-kind=focus] {stroke:#0053a6;stroke-width:1.8}
+.duplex-viewer :is(.sv-callout-dot,.sv-gauge-tick) {fill:#0053a6;stroke:white;stroke-width:1.4}
+.duplex-viewer .sv-callout-dot[data-ring=true] {fill:none;stroke:#0053a6;stroke-width:1.6}
+.duplex-viewer .sv-gauge {stroke:#0053a6;stroke-width:2.5;fill:none;stroke-linecap:round;filter:drop-shadow(0 1px 1px white)}
+.duplex-viewer .sv-callout {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  position:absolute;
+  background:#fffffffa;
+  border:1px solid #81b8a9;
+  border-radius:11px;
+  color:var(--label-color);
+  font-size:12px;
+  line-height:1.3;
+  text-align:start;
+  box-shadow:0 2px 8px #153b3810;
+}
+.duplex-viewer .sv-callout[data-kind=linked] {border-style:dashed}
+.duplex-viewer .sv-callout[aria-pressed=false] {
+  color:#164c43;border-color:#9bbfb5;background:#fffffff5;
+  border-radius:9px;box-shadow:0 1px 5px #142a2810;
+}
+.duplex-viewer .sv-callout[aria-pressed=false] .sv-callout-value {font-size:11.5px;font-weight:600}
+.duplex-viewer [data-wiring=true] .sv-name {font-weight:620}
+.duplex-viewer .sv-callout[data-kind=fixed] {color:#435965;border-color:#b8cacd}
+.duplex-viewer .sv-callout[aria-pressed=true] {border-color:#1a69ad;color:#064982;box-shadow:0 3px 14px #05457522}
+.duplex-viewer .sv-callout[data-active=true] {overflow-y:auto;pointer-events:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.duplex-viewer .sv-callout :is(.sv-callout-name,.sv-callout-axis) {
+  border:0;
+  border-radius:9px;
+  color:inherit;
+  font:inherit;
+  font-weight:630;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  padding:7px;
+  background:none;
+  pointer-events:auto;
+  min-width:0;
+}
+.duplex-viewer .sv-callout button.sv-callout-name {
+  text-align:left;
+  touch-action:none;
+  min-height:37px;
+  cursor:grab;
+  -webkit-touch-callout:none;
+}
+.duplex-viewer .sv-callout-name:active {cursor:grabbing}
+.duplex-viewer .sv-callout[data-direction=none] .sv-callout-name {cursor:pointer}
+.duplex-viewer .sv-callout[aria-pressed=true] .sv-callout-name {
+  font-size:14px;white-space:normal;overflow-wrap:anywhere;
+}
+.duplex-viewer .sv-callout-name:focus-visible,.duplex-viewer .sv-callout-axis:focus-visible {
+  outline:2px solid #006a5b;outline-offset:-1px
+}
+.duplex-viewer .sv-callout-value {
+  margin-right:6px;
+  border-radius:6px;
+  padding:3px 5px;
+  font-variant-numeric:tabular-nums;
+  font-weight:660;
+  white-space:nowrap;
+  background:#e2f4eb;
+}
+.duplex-viewer .sv-callout[aria-pressed=true] .sv-callout-value {background:#0c568e;color:white;font-size:15px}
+.duplex-viewer .sv-callout-info,.duplex-viewer .sv-callout-axes {
+  display:flex;
+  grid-column:1/-1;
+  gap:6px;
+  padding:1px 8px 7px;
+  justify-content:space-between;
+  flex-wrap:wrap;
+}
+.duplex-viewer .sv-callout-axes {
+  padding:0 6px 6px;
+  max-height:88px;
+  overflow-y:auto;
+  pointer-events:auto;
+}
+.duplex-viewer .sv-callout button.sv-callout-axis {cursor:pointer;flex:1;min-height:32px;background:#f1f5f9}
+.duplex-viewer .sv-callout .sv-callout-axis[aria-pressed=true] {background:#d3eafb}
+.duplex-viewer .sv-callout-direction {font-weight:620}
+.duplex-viewer .sv-callout-ends {font-variant-numeric:tabular-nums}
+.duplex-viewer [data-annotated=true] .sv-motion-bar {gap:3px;padding-block:6px}
+.duplex-viewer [data-annotated=true] .sv-motion-more>summary {min-height:32px;padding:6px 1px}
+@container duplex-cad (max-width:630px) {
+  .duplex-viewer [data-annotated=true] .sv-body {--sv-height:clamp(350px,102cqi,460px)}
+  .duplex-viewer [data-annotated=true] .sv-head .sv-hint {display:none}
+  .duplex-viewer [data-annotated=true] .sv-head .sv-tools {margin:0;width:100%}
+  .duplex-viewer [data-annotated=true] .sv-head .sv-tools .sv-button {padding:5px;min-height:37px}
+  .duplex-viewer [data-annotated=true] .sv-head .sv-tools svg {display:none}
+}
+@media (pointer:coarse) {
+  .duplex-viewer .sv-callout button.sv-callout-name {min-height:43px}
+  .duplex-viewer .sv-callout button.sv-callout-axis {min-height:39px}
+}
+
+.duplex-viewer .sv-demo-overview {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:5px 12px;
+  min-width:0;
+  padding:3px 0;
+}
+.duplex-viewer .sv-demo-overview[hidden],
+.duplex-viewer .sv-motion-bar:has(.sv-motion-more[open]) .sv-demo-overview {display:none}
+.duplex-viewer .sv-demo-overview button.sv-demo {
+  max-width:100%;
+  min-height:38px;
+  padding:8px 13px;
+  color:white;
+  background:#1b5841;
+  border-radius:20px;
+  font-size:13px;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.duplex-viewer .sv-demo-overview button.sv-demo:enabled:is(:hover,:focus-visible,:active) {background:#103e2e;color:#fff}
+.duplex-viewer .sv-demo-cue {flex:1 1 166px;overflow-wrap:anywhere;color:#315744;font-size:13px;line-height:1.55}
+@media(pointer:coarse){.duplex-viewer .sv-demo-overview button.sv-demo {min-height:44px}}

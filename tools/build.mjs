@@ -13,17 +13,23 @@ await mkdir('dist/remote/ui/assets',{recursive:true});
 for(const asset of [
   "chat.7ff5e3f126ac7c110815.html",
   "lazy-cad.170dcf38474cac251c3c.js",
+  "lazy-cad.d9d9c230e64c1310f7eb.js",
   "lazy-debug.e085bd11810ca982483c.js",
+  "lazy-hardware.1ec3f55d19ec6a9d6b15.js",
   "lazy-hardware.df04054cd4673333d3c4.js",
   "lazy-wiring.063600ee7aace25d6293.js",
+  "lazy-wiring.1d1c99dd2f4eafdda6ae.js",
   "workbench-chat.b5c12c924827c56957b6.css",
   "workbench-chat.entry.00e657243cd4235d4fad.js",
   "workbench-chat.entry.aa0f1f0db8dfe39936f1.js",
   "workbench-duplex-contents.7a177d52886ba649adf5.css",
+  "workbench-duplex-contents.8f1331af695ba1668be0.css",
   "workbench-duplex-debug.1bb41d77e5137f2bea78.css",
+  "workbench-duplex-viewer.672df1cb404bd9bfb376.css",
   "workbench-duplex-viewer.8f55e7dd0d81b00835d0.css",
   "workbench-principle.af6e8029e14abb4663e2.css",
-  "workbench-wiring.b89a18f070d537374e96.css"
+  "workbench-wiring.b89a18f070d537374e96.css",
+  "workbench-wiring.fc3388299b6980e66db9.css"
 ]){
   await cp('workbench-ui-v1/assets/'+asset,'dist/remote/ui/assets/'+asset);
 }
