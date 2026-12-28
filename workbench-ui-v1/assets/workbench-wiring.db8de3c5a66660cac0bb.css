@@ -1,0 +1,268 @@
+/* Inline wiring sheet. The traces are layout lines with real text at each
+   terminal so the schematic wraps with translations, zoom and narrow screens. */
+.fw-wiring {
+  --wire-ink:#163d33;
+  --wire-soft:#486457;
+  --wire-line:#cddfd4;
+  --wire-trace:#398164;
+  --wire-paper:#f4f8f4;
+  width:100%;
+  min-width:0;
+  container:wiring / inline-size;
+  color:var(--wire-ink);
+  line-height:1.55;
+  font-size:14px;
+  overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+}
+.fw-wiring,.fw-wiring * {box-sizing:border-box}
+.fw-wiring [hidden] {display:none!important}
+.fw-wiring :is(h4,h5,p,ol) {margin:0;color:inherit}
+.fw-wiring .fw-w-block {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);padding-block:8px}
+.fw-wiring .fw-w-block+.fw-w-block {border-top:1px solid var(--wire-line);margin-top:12px;padding-top:20px}
+.fw-wiring .fw-w-heading {font-size:17px;font-weight:650;line-height:1.45}
+.fw-wiring .fw-w-note,.fw-wiring .fw-w-source {font-size:13px;color:var(--wire-soft);line-height:1.6}
+.fw-wiring .fw-w-note+.fw-w-note {margin-top:-7px}
+.fw-w-quick {
+  display:grid;
+  gap:10px;
+  border:1px solid var(--wire-line);
+  border-radius:14px;
+  padding:16px;
+  background-color:var(--wire-paper);
+  background-image:radial-gradient(#9cbaa655 .8px,transparent .9px);
+  background-size:13px 13px;
+}
+.fw-w-route,.fw-w-pair {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(56px,28%) minmax(0,1fr);
+  align-items:center;
+}
+.fw-w-route>strong {
+  text-align:center;
+  font-size:14px;
+  color:#194637;
+  background:white;
+  border:1px solid #aecabc;
+  border-radius:9px;
+  padding:9px 7px;
+  box-shadow:0 2px 0 #e0e9df;
+}
+.fw-w-cable,.fw-w-lead {display:flex;justify-content:center;align-items:center;text-align:center;position:relative;min-width:0}
+.fw-w-cable {
+  margin-inline:2px;
+  font-size:12px;
+  font-weight:550;
+  color:#2e664e;
+  display:grid;
+  align-self:center;
+  background:linear-gradient(var(--wire-trace),var(--wire-trace)) center / 100% 2px no-repeat;
+}
+.fw-w-cable::before,.fw-w-cable::after,
+.fw-w-lead::before,.fw-w-lead::after,
+.fw-w-bus .fw-w-terminal::before {
+  content:"";position:absolute;top:50%;width:7px;height:7px;background:#fff;
+  border:2px solid var(--wire-trace);border-radius:50%;box-sizing:border-box;transform:translateY(-50%);
+}
+.fw-w-cable::before,.fw-w-lead::before {left:-4px}
+.fw-w-cable::after,.fw-w-lead::after {right:-4px}
+.fw-w-cable>span {background:var(--wire-paper);padding-inline:6px;margin-inline:9px}
+.fw-wiring .fw-w-steps {list-style:decimal;padding-inline-start:1.65em;display:grid;gap:5px;font-size:14px}
+.fw-w-steps li {padding-left:2px}
+.fw-w-steps li::marker {font-weight:650;color:#43765f}
+.fw-w-bar {display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--wire-line);padding-top:15px;margin-top:2px;margin-bottom:-6px}
+.fw-w-bar h5 {font-size:15px;font-weight:650}
+.fw-w-bar>span {font-size:12px;color:var(--wire-soft)}
+.fw-w-tabs {display:flex;flex-wrap:wrap;gap:6px}
+.fw-wiring .fw-w-tabs button {
+  appearance:none;
+  background:#fff;
+  border:1px solid var(--wire-line);
+  border-radius:18px;
+  min-height:34px;
+  color:#35564a;
+  max-width:100%;
+  padding:5px 12px;
+  font:inherit;
+  font-size:13px;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  cursor:pointer;
+}
+.fw-wiring .fw-w-tabs button[aria-pressed="true"] {background:#265c47;border-color:#265c47;color:white}
+.fw-wiring .fw-w-tabs button[aria-pressed="false"]:hover {background:var(--wire-paper)}
+.fw-wiring :is(summary,button,.fw-w-scroll):focus-visible {outline:2px solid #22724e;outline-offset:2px}
+.fw-w-drawing {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.fw-w-group {overflow:hidden;margin:0;border:1px solid var(--wire-line);border-radius:12px;background:white}
+.fw-w-pair {font-size:14px;padding:9px 13px;min-height:44px}
+.fw-w-pair>:last-child {text-align:end}
+.fw-w-pair+.fw-w-pair {border-top:1px solid #e5eee8}
+.fw-w-caps,.fw-w-junction {background:var(--wire-paper);font-size:13px;min-height:39px}
+.fw-w-lead {
+  min-height:1.5em;
+  background:linear-gradient(var(--wire-trace),var(--wire-trace)) center / 100% 1.5px no-repeat;
+  margin-inline:8px;
+}
+.fw-w-lead small {color:var(--wire-soft);background:white;margin-inline:7px;padding:2px 5px;font-size:12px;line-height:1.3}
+.fw-w-terminal strong {font-weight:600;white-space:normal}
+.fw-w-junction,.fw-w-bus .fw-w-terminal,.fw-w-single .fw-w-terminal {display:flex;align-items:center;gap:10px;justify-content:space-between;padding:9px 13px}
+.fw-w-junction>span {color:var(--wire-soft);font-size:12px;flex:none}
+.fw-w-bus {padding:3px 0}
+.fw-w-bus .fw-w-terminal {position:relative;padding-left:44px;min-height:42px}
+.fw-w-bus .fw-w-terminal::before {left:15px;z-index:1}
+.fw-w-bus .fw-w-terminal::after {
+  content:"";position:absolute;left:18px;top:0;bottom:0;width:17px;
+  background:linear-gradient(var(--wire-trace),var(--wire-trace)) left center / 1.5px 100% no-repeat,
+    linear-gradient(var(--wire-trace),var(--wire-trace)) center / 100% 1.5px no-repeat;
+}
+.fw-w-bus .fw-w-terminal:first-child::after {clip-path:inset(calc(50% - 1px) 0 0 0)}
+.fw-w-bus .fw-w-terminal:last-child::after {clip-path:inset(0 0 calc(50% - 1px) 0)}
+.fw-w-ref {font-size:13px;color:var(--wire-soft)}
+.fw-w-bus strong {text-align:end}
+.fw-wiring .fw-w-raw {margin:0;background:transparent;padding:0;border:0}
+.fw-wiring .fw-w-raw>summary {font-size:13px;line-height:1.5;padding:6px 0;cursor:pointer;color:var(--wire-soft);font-weight:500;white-space:normal}
+.fw-w-scroll {overflow:auto;max-height:340px;max-width:100%;margin-block:5px}
+.fw-w-scroll table {width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
+.fw-w-scroll :is(td,th) {padding:7px;text-align:start;vertical-align:top;border:1px solid var(--wire-line);white-space:normal;overflow-wrap:anywhere}
+.fw-w-scroll th {background:var(--wire-paper);font-weight:600}
+.fw-w-scroll th:first-child:nth-last-child(2) {width:33%}
+.fw-wiring .fw-w-quote {margin-top:6px;border-left:2px solid var(--wire-line);padding-inline-start:8px;font:12px/1.6 ui-monospace,monospace;color:var(--wire-soft)}
+@container wiring (max-width:440px) {
+  .fw-w-quick {padding:10px}
+  .fw-w-route>strong {font-size:13px;padding:8px 4px}
+  .fw-w-route,.fw-w-pair {grid-template-columns:minmax(0,1fr) minmax(45px,25%) minmax(0,1fr)}
+  .fw-w-pair {padding:9px;font-size:13px}
+  .fw-w-cable>span,.fw-w-lead small {margin-inline:5px;padding-inline:2px}
+  .fw-w-lead {margin-inline:5px}
+  .fw-w-caps {font-size:12px}
+  .fw-wiring .fw-w-tabs button {min-height:40px;padding:6px 10px}
+}
+@media(forced-colors:active) {
+  .fw-w-cable,.fw-w-lead {border-block:1px solid CanvasText}
+  .fw-wiring .fw-w-tabs button[aria-pressed="true"] {outline:2px solid Highlight}
+}
+
+/* Inside the existing CAD viewport. Leave empty pixels to the orbit,
+   zoom, and selection handlers on the same canvas. */
+.fw-map-layer,.fw-map-layer .fw-map-traces,.fw-map-layer .fw-map-tags {
+  position:absolute;inset:0;width:100%;height:100%;
+  pointer-events:none;user-select:none;
+}
+.fw-map-layer {color:#153d36;font:500 12px/1.4 system-ui,sans-serif}
+.fw-map-layer .fw-map-traces {overflow:hidden}
+.fw-map-layer [hidden],.fw-map-layer[hidden] {display:none!important}
+.fw-map-power {--trace:#c23d29}
+.fw-map-ground {--trace:#3f4c66}
+.fw-map-signal {--trace:#a46100}
+.fw-map-cable {--trace:#007880}
+.fw-map-wire {fill:none;stroke:var(--trace);stroke-width:2.8;stroke-linejoin:round;stroke-linecap:round}
+.fw-map-wire .fw-map-halo {stroke:white;stroke-width:5;opacity:.8}
+.fw-map-wire .fw-map-behind {stroke-dasharray:4 6;opacity:.66}
+.fw-map-wire .fw-map-hit {
+  stroke:transparent;stroke-width:13;
+  pointer-events:stroke;cursor:pointer;touch-action:manipulation;
+}
+.fw-map-terminal .fw-map-dot {fill:white;stroke:#124d4c;stroke-width:2.2}
+.fw-map-terminal[data-level=junction] .fw-map-dot {fill:#124d4c;stroke:white}
+.fw-map-terminal[data-level=port] .fw-map-dot {stroke-dasharray:6 2}
+.fw-map-terminal[data-behind=true] .fw-map-dot {fill:#ffffff55;opacity:.65}
+.fw-map-terminal .fw-map-dot-hit {fill:transparent;stroke:none;pointer-events:all;cursor:pointer}
+.fw-map-traces [data-state=muted] {opacity:.22}
+.fw-map-traces :is(.fw-map-wire,.fw-map-terminal):is(:focus-visible,:hover) {outline:0;opacity:1}
+.fw-map-wire:is(:focus-visible,:hover,[data-state=active]) {stroke-width:4.5}
+.fw-map-wire:is(:focus-visible,:hover,[data-state=active]) .fw-map-halo {stroke-width:7.5}
+.fw-map-terminal:is(:focus-visible,:hover,[data-state=active]) .fw-map-dot {fill:#c5fbe2;stroke-width:3.3}
+.fw-map-terminal:focus-visible .fw-map-dot-hit {stroke:#173b32;stroke-width:1.5}
+.fw-map-leader {stroke:#245a4a;stroke-width:1.2;fill:none}
+.fw-map-layer .fw-map-pin,.fw-map-toolbar {
+  pointer-events:auto;background:#fffffff5;color:#164739;
+  border:1px solid #9fbbac;border-radius:8px;box-shadow:0 1px 5px #1b433819;
+}
+.fw-map-layer .fw-map-pin {
+  position:absolute;display:block;text-overflow:ellipsis;overflow:hidden;
+  text-align:center;white-space:nowrap;height:25px;padding:2px 5px;font:inherit;
+  cursor:pointer;touch-action:manipulation;
+}
+.fw-map-layer .fw-map-pin:hover,.fw-map-toolbar .fw-map-button:hover {background:#e4f4ec}
+.fw-map-layer button:focus-visible {outline:2px solid #245638;outline-offset:1px}
+.fw-map-readout {display:flex;position:absolute;top:8px;left:8px;right:8px;justify-content:flex-start}
+.fw-map-toolbar {display:flex;gap:2px;padding:1px;align-items:center;max-width:100%;border-color:#c2d6cb}
+.fw-map-toolbar .fw-map-current {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;padding-inline:5px}
+.fw-map-toolbar .fw-map-button {
+  border:0;background:transparent;color:inherit;
+  flex:none;padding:0;width:32px;height:32px;min-width:0;min-height:0;
+  font:500 20px/1 system-ui,sans-serif;border-radius:6px;cursor:pointer;touch-action:manipulation;
+}
+.fw-map-related {
+  position:absolute;bottom:8px;left:8px;max-width:min(410px,calc(100% - 65px));max-height:30%;
+  box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  display:flex;align-items:center;flex-wrap:wrap;gap:1px 9px;
+  padding:4px 8px;background:#fffffff0;border:1px solid #c2d6cb;border-radius:8px;
+  pointer-events:auto;overflow-wrap:anywhere;
+}
+.fw-map-related .fw-map-related-open {
+  min-width:0;max-width:100%;padding:2px 5px;min-height:30px;
+  border:0;border-radius:6px;font:inherit;color:#0b514b;background:#dcf1e9;
+  white-space:normal;overflow-wrap:anywhere;cursor:pointer;touch-action:manipulation;
+}
+.fw-map-related .fw-map-related-open:hover {background:#c6e6da}
+.fw-map-related-note {width:100%;color:#364f46;white-space:pre-wrap}
+.fw-map-ports {
+  position:absolute;z-index:1;pointer-events:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  width:min(312px,calc(100% - 65px));max-height:37%;box-sizing:border-box;overflow:auto;
+  padding:4px;gap:3px;background:#fffffff7;border:1px solid #9fbbac;border-radius:9px;
+  box-shadow:0 2px 6px #1b433821;overscroll-behavior:contain;
+}
+.fw-map-ports button {
+  min-width:0;min-height:30px;padding:3px;border:0;border-radius:6px;
+  color:#164739;background:#e8f3ef;font:inherit;cursor:pointer;touch-action:manipulation;
+  white-space:normal;overflow-wrap:anywhere;
+}
+.fw-map-ports .fw-map-ports-close {background:transparent}
+.fw-map-ports button:hover {background:#c6e6da}
+.fw-map-ports button[aria-pressed=true] {background:#135140;color:white}
+.fw-map-summary {display:grid;gap:4px;font-size:13px}
+.fw-map-count {font:inherit;color:var(--wire-soft)}
+.fw-map-key {display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap}
+.fw-map-key span {display:inline-flex;align-items:center;gap:5px}
+.fw-map-key span::before {content:'';width:17px;border-top:3px solid var(--trace,#61796b)}
+.fw-map-key .fw-map-dashed::before {border-top:2px dashed #73817e}
+.fw-map-original {margin-top:6px}
+.fw-map-original>summary {color:var(--wire-soft);cursor:pointer;font-size:13px;min-height:26px;padding:4px 0}
+.scene-viewer .sv-stage:has(.fw-map-layer:not([hidden])) :is(.sv-zoom,.sv-motion) {z-index:2}
+.fw-map-status {display:flex;align-items:center;gap:3px 10px;flex-wrap:wrap;min-width:0}
+.fw-map-status .fw-map-end {font:inherit;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.fw-map-status .fw-map-end-link {
+  color:var(--wire-ink);background:transparent;border:none;
+  padding:3px 0;cursor:pointer;text-align:left;
+  text-decoration:underline;text-underline-offset:3px;text-decoration-color:#94bcad;
+}
+.fw-map-status .fw-map-end-link:hover {text-decoration-color:currentColor}
+
+/* Authored installation details share the existing assembly viewport. */
+.fw-map-wire[data-solid=true] :is(.fw-map-solid,.fw-map-halo),
+.fw-map-wire[data-solid=true]:not([data-state=active]) .fw-map-behind {display:none}
+.scene-viewer:not([data-wiring=true]) .fw-install-controls {display:none}
+.fw-install-controls {min-width:0;flex:1 1 454px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.fw-install-controls :is(select,button) {
+  font:inherit;color:#164739;background:white;border:1px solid #abc3b8;border-radius:10px;
+  max-width:100%;min-width:0;padding:7px 10px;min-height:38px;cursor:pointer
+}
+.fw-install-controls .fw-install-choice {flex:1 1 186px}
+.fw-install-controls .fw-install-driver[aria-pressed=true] {background:#164739;color:#fff}
+.fw-install-cut {display:flex;align-items:center;gap:9px;min-width:0;flex:1 1 210px}
+.fw-install-range {accent-color:#176c52;flex:1;min-width:60px;height:32px;cursor:pointer}
+.fw-install-percent {font-variant-numeric:tabular-nums;min-width:4ch}
+.fw-install-limit,.fw-install-info {margin:0;white-space:pre-line;overflow-wrap:anywhere;font:500 13px/1.55 system-ui,sans-serif}
+.fw-install-info {color:#183b32;max-height:9em;overflow:auto}
+.fw-install-limit {color:#526d64;font-size:12px}
+.fw-install-controls :is(input,button,select):focus-visible {outline:2px solid #22724e;outline-offset:2px}
+.fw-wiring .fw-install-limit {margin-block:4px 8px;color:#526d64}
+@container duplex-cad (max-width:540px) {
+  .fw-install-controls {gap:5px}
+  .fw-install-controls :is(input,button,select) {min-height:40px}
+}
+.fw-install-short {
+  color:#813506;background:#fff0d9;border:1px solid #e9b971;border-radius:9px;
+  padding:6px 9px;font:650 13px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums
+}

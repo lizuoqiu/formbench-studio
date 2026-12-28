@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Formwork</title></head><body><template id="formwork-shell">
+  <svg xmlns="http://www.w3.org/2000/svg" class="sprites" aria-hidden="true">
+    <symbol id="i-mark" viewBox="0 0 32 32"><path d="m4.5 10 11.5-6 11.5 6L16 16zM4.5 16l11.5 6 11.5-6M4.5 22l11.5 6 11.5-6"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M13 5H6.5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5V11"/><path d="m10 14 1-4 7-7 3 3-7 7z"/></symbol>
+    <symbol id="i-workshop" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="14" rx="1.7"/><rect x="14" y="5" width="7" height="14" rx="1.7"/></symbol>
+    <symbol id="i-attach" viewBox="0 0 24 24"><path d="m8 13 6.8-6.8a2.5 2.5 0 0 1 3.5 3.5L9 19a4.5 4.5 0 0 1-6.4-6.4l10-10"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 5.5v-.25A1.75 1.75 0 0 0 13.75 3.5h-8.5A1.75 1.75 0 0 0 3.5 5.25v8.5a1.75 1.75 0 0 0 1.75 1.75h.25"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M4 5v5h5M4.8 9A7.6 7.6 0 1 1 4.6 15"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 20 1.2-5 11-11a2 2 0 0 1 2.8 0l1 1a2 2 0 0 1 0 2.8l-11 11zM14.5 5.8l3.7 3.7"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="i-sensors" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.3"/><path d="M7.8 7.7a6 6 0 0 0 0 8.6m8.4-8.6a6 6 0 0 1 0 8.6M5 4.9a10 10 0 0 0 0 14.2m14-14.2a10 10 0 0 1 0 14.2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 13h9.4l.8-13M10 10.5v6m4-6v6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+  </svg>
+  <div id="chat-app">
+    <button id="drawer-backdrop" class="backdrop" type="button" tabindex="-1" aria-label="Close sidebar" hidden></button>
+    <aside id="chat-sidebar" aria-label="Chat navigation">
+      <div class="brand-row">
+        <span class="brand"><svg class="brand-mark" aria-hidden="true"><use href="#i-mark"/></svg>Formwork</span>
+        <button id="sidebar-close" class="icon-button" type="button" aria-label="Collapse sidebar" title="Collapse sidebar"><svg><use href="#i-panel"/></svg></button>
+      </div>
+      <button id="chat-new" type="button" class="sidebar-action"><svg aria-hidden="true"><use href="#i-pen"/></svg>New chat</button>
+      <label class="history-search" for="chat-search">
+        <svg aria-hidden="true"><use href="#i-search"/></svg>
+        <span class="visually-hidden">Search chats</span>
+        <input id="chat-search" type="search" placeholder="Search chats" autocomplete="off" aria-controls="chat-history">
+      </label>
+      <nav class="history-nav" aria-labelledby="history-title">
+        <h2 id="history-title">Recent chats</h2>
+        <p id="history-empty">No chats yet</p>
+        <div id="chat-history"></div>
+      </nav>
+      <nav class="workspace-nav" aria-label="Workspace actions">
+        <button id="save-conversation" type="button" hidden><svg aria-hidden="true"><use href="#i-download"/></svg>Save this chat</button>
+        <button id="publish-local-chat" type="button" hidden>Share this local chat with the workspace</button>
+      </nav>
+    </aside>
+    <main id="chat-main">
+      <header class="chat-header">
+        <button id="menu-toggle" class="icon-button" type="button" aria-label="Open sidebar" aria-controls="chat-sidebar" aria-expanded="false" title="Open sidebar"><svg><use href="#i-panel"/></svg></button>
+        <span id="active-title">New chat</span>
+        <div class="chat-settings" hidden>
+          <select id="chat-model" disabled aria-label="Chat model" title="Chat model">
+            <option value="gpt-6.2-sol">GPT-6.2 Sol</option>
+            <option value="gpt-6-luna">GPT-6 Luna</option>
+            <option value="gpt-6.3-astra" data-required-effort="medium" data-api-only>GPT-6.3 Astra</option>
+          </select>
+          <select id="chat-effort" disabled aria-label="Reasoning effort" title="Reasoning effort · Instant uses low effort">
+            <option value="low" title="Low reasoning effort">Instant</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="xhigh">Extra high</option>
+            <option value="max" selected>Max</option>
+          </select>
+        </div>
+        <button id="capabilities-toggle" type="button" popovertarget="capability-drawer" aria-controls="capability-drawer" aria-label="Capabilities" title="View available capabilities">
+          <svg aria-hidden="true"><use href="#i-sensors"/></svg><span>Capabilities</span>
+        </button>
+        <button id="debug-view-toggle" type="button" role="switch" aria-checked="false" title="Show technical details">
+          Debug<span class="debug-switch-track" aria-hidden="true"></span>
+        </button>
+        <section id="capability-drawer" popover="auto" aria-labelledby="capability-title">
+          <div class="cap-heading"><h2 id="capability-title">Capabilities</h2>
+            <button type="button" class="icon-button" popovertarget="capability-drawer" popovertargetaction="hide" aria-label="Close capabilities panel"><svg><use href="#i-close"/></svg></button>
+          </div>
+          <div class="field-setting-control">
+            <label for="field-setting">Setting for this chat</label>
+            <select id="field-setting"><option value="live">This browser</option></select>
+          </div>
+          <div id="field-setting-description" aria-live="polite" hidden></div>
+          <div id="live-field-records">
+            <div id="browser-capabilities" aria-live="polite"></div>
+            <p id="capability-footnote" class="cap-foot">Camera and microphone access stops as soon as the check ends.</p>
+          </div>
+          <section id="empty-physical-inventory-message" class="cap-row" hidden>
+            <h3>Text chat is available</h3>
+            <p>This experiment starts with no connected devices. You can still chat and attach files here.</p>
+          </section>
+        </section>
+      </header>
+      <section id="chat-scroll" aria-label="Current chat" tabindex="-1">
+        <div id="chat-empty"><h1>What’s on your mind?</h1></div>
+        <div id="chat-messages" hidden></div>
+      </section>
+      <div class="composer-dock">
+        <div id="chat-file-previews" aria-label="Attachments to send" hidden></div>
+        <form id="chat-composer">
+          <input id="chat-files" type="file" accept=".xlsx,.csv,.tsv,.txt,.md,.png,.jpg,.jpeg,.webp" multiple hidden>
+          <button id="chat-add-files" type="button" class="icon-button attach-button" aria-label="Add attachments" title="Attach a spreadsheet, text file or image"><svg aria-hidden="true"><use href="#i-attach"/></svg></button>
+          <label for="chat-input" class="visually-hidden">Message Formwork</label>
+          <textarea id="chat-input" rows="1" maxlength="12000" placeholder="Message Formwork"></textarea>
+          <button id="chat-send" type="submit" class="composer-action" aria-label="Send message" title="Send message" disabled><svg aria-hidden="true"><use href="#i-send"/></svg></button>
+          <button id="chat-stop" type="button" class="composer-action" aria-label="Stop generating" title="Stop generating" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg></button>
+        </form>
+        <p id="workspace-notice" class="workspace-notice" role="status" hidden>Invited members can read and continue chats in this workspace.</p>
+        <p id="workspace-sync-warning" class="storage-warning" role="status" hidden></p>
+        <p id="attachment-notice" role="status" hidden></p>
+        <p id="chat-storage-warning" class="storage-warning" role="status" hidden></p>
+      </div>
+      <p id="chat-announcement" class="visually-hidden" role="status" aria-live="polite"></p>
+    </main>
+  </div>
+  <dialog id="delete-chat-dialog" aria-labelledby="delete-chat-heading" aria-describedby="delete-chat-message">
+    <h2 id="delete-chat-heading">Delete this chat?</h2>
+    <p id="delete-chat-name"></p>
+    <p id="delete-chat-message"></p>
+    <p id="delete-chat-error" role="alert" hidden></p>
+    <div class="delete-chat-actions">
+      <button id="delete-chat-cancel" type="button" autofocus>Cancel</button>
+      <button id="delete-chat-confirm" type="button">Delete chat</button>
+    </div>
+  </dialog>
+  </template></body></html>
